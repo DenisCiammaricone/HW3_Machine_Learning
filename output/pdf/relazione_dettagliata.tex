@@ -434,14 +434,5 @@ Con la sorgente accessibile per posizione, entrambi i Transformer traducono megl
 
 Le sorgenti sono brevi, spesso colloquiali, e provengono da una sola raccolta. Le firme eliminano la contaminazione diretta identificabile con la normalizzazione scelta, ma forme ricorrenti e parafrasi possono attraversare le partizioni. L'EM dipende da quanti riferimenti sono disponibili; chrF premia anche somiglianze di superficie. La decodifica greedy prova una sola continuazione per prefisso. I risultati riguardano il seed 37 e questi criteri di selezione.
 
-\paragraph{Riprodurre l'esecuzione.}
-Nella directory del progetto, con \texttt{ita-eng/ita.txt} oppure l'archivio locale e un kernel Python, aprire il notebook sorgente e usare il comando Jupyter di riavvio ed esecuzione di tutte le celle. Si seleziona la modalità completa e si lascia disattivata l'opzione \texttt{PROFILO\_REPORT}. L'ambiente usa \texttt{HW3\_DEVICE=cpu} con sei thread di calcolo. Per un nuovo addestramento sugli stessi dati impostare \texttt{RIPRENDI = False}. Il run qui descritto ha iniziato con la directory dei risultati vuota. La diagnosi facoltativa di memorizzazione era disattivata.
-
 Il kernel ha usato Python 3.13.9, PyTorch 2.15.0, NumPy 2.3.5, pandas 2.3.3, Matplotlib 3.10.6 e SacreBLEU 2.6.0. In \path{risultati_traduzione/completo/8715a57a966c/} si trovano configurazione, manifest, vocabolari, storico per epoca, checkpoint, metriche, predizioni e array di attenzione. La firma deriva dal manifest e dai parametri. Le note storiche del notebook sulle 12.000 coppie si riferiscono a un'altra configurazione.
-
-\paragraph{Assistenza AI e responsabilità delle verifiche.}
-Il notebook documenta l'assistenza di Codex nella scrittura del codice e dei testi. Per questa relazione Codex ha eseguito le celle, ricontato dal corpus i filtri e confrontato le righe con il manifest. Ha controllato la separazione delle firme, ricostruito i vocabolari dal training, ricalcolato EM e chrF dalle predizioni, verificato epoche e conteggi dei parametri dai checkpoint e ripetuto l'inferenza di entrambi i Transformer in processi distinti. Il bootstrap e gli incroci tra gruppi sono analisi aggiuntive per la relazione. Non sono state comunicate verifiche svolte personalmente dallo studente.
-
-\paragraph{Materiali.}
-Consegna del corso, \textit{A Minimal Translation Transformer} (Homework 3, capp.~8--9). Materiale teorico del corso, \textit{Lecture Attention, Chapter 9} e \textit{The Completion Agent}, sezioni 8.14, 9.8--9.9 e 9.15--9.17. Corpus italiano--inglese e attribuzioni individuali in \path{split.csv}. Distribuzione ManyThings, \url{https://www.manythings.org/anki/}. Fonte Tatoeba, \url{https://tatoeba.org/}.
 \end{document}
