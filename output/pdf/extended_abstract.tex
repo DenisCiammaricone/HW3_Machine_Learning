@@ -1,0 +1,256 @@
+\documentclass[a4paper,11pt]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage[italian]{babel}
+\usepackage[margin=27mm]{geometry}
+\usepackage{amsmath,booktabs,tabularx,tikz,caption}
+\usepackage[hidelinks]{hyperref}
+\captionsetup{hypcap=false}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\newcommand{\eos}{\texttt{<eos>}}
+\newcommand{\bos}{\texttt{<bos>}}
+\newcommand{\unk}{\texttt{<unk>}}
+\newcommand{\pad}{\texttt{<pad>}}
+\newcommand{\dato}[1]{\textit{#1}}
+% Una riga della matrice per ogni token inglese generato.
+% #1 = indice verticale, #2 = token, #3 = pesi sulle colonne italiane.
+\newcommand{\rigaAttenzione}[3]{%
+  \node[anchor=east,inner sep=2pt] at (0,{-#1-.5}) {#2};
+  \foreach \peso [count=\colonna from 0] in {#3}{%
+    \pgfmathsetmacro{\intensita}{100*\peso}
+    \filldraw[fill=black!\intensita,draw=black!22,line width=.2pt]
+      (\colonna,-#1) rectangle ++(1,-1);
+    \ifnumeriMappa
+      \ifdim\peso pt>.53pt\def\inchiostro{white}\else\def\inchiostro{black}\fi
+      \node[text=\inchiostro,font=\tiny,inner sep=0pt]
+        at ({\colonna+.5},{-#1-.5}) {\pgfmathprintnumber[fixed,precision=2,fixed zerofill,use comma]{\peso}};
+    \fi
+  }%
+}
+\newif\ifnumeriMappa
+\author{}
+\date{}
+\title{Tradurre dall'italiano all'inglese con un Transformer minimo}
+\begin{document}
+\maketitle
+\begin{abstract}
+Quanto aiuta poter rileggere una frase italiana mentre si genera la sua traduzione? Abbiamo addestrato da zero due Transformer e una GRU su uno stesso campione di 25.000 coppie di frasi brevi. Su 2.343 sorgenti di test il Transformer standard ottiene 58,11 chrF e riproduce un riferimento per 534 frasi, contro 29,87 e 56 per la GRU. La variante a teste larghe raggiunge 59,86 chrF e 572 frasi esatte. L'ispezione dei prefissi e delle teste mostra come l'accesso alla sorgente cambi durante la generazione e dove il modello perda informazioni.
+\end{abstract}
+\section{Problema e disegno sperimentale}
+Data la sorgente italiana $s_{1:m}$, il modello genera la frase inglese un token alla volta secondo
+\[
+p_\theta(y_{1:T}\mid s_{1:m})=\prod_{t=1}^T p_\theta(y_t\mid y_{<t},s_{1:m}).
+\]
+L'encoder vede l'intera sorgente. Al passo $t$ il decoder deve scegliere la parola successiva, o la fine della frase, usando l'italiano e il solo prefisso inglese disponibile.
+
+Dal corpus ManyThings/Tatoeba abbiamo normalizzato maiuscole, spazi e apostrofi, separato la punteggiatura e conservato le contrazioni interne. Il filtro di 12 token per lingua e la rimozione dei duplicati lasciano 395.912 coppie idonee su 403.478 righe. Con seed 37 abbiamo campionato interi gruppi di sorgenti aventi la stessa firma alfanumerica. Le 20.001 coppie di training, 2.499 di validazione e 2.500 di test hanno sorgenti e firme disgiunte. I vocabolari appresi sul training contano 8.904 voci italiane e 5.556 inglesi. In test il 3,65\% dei token italiani e l'1,90\% di quelli inglesi diventano \unk.
+
+Entrambi i Transformer usano embedding da 64 componenti con posizioni sinusoidali, due strati per pila, quattro teste, connessioni residue e reti feed-forward $64\to192\to64$. Le teste hanno larghezza $d_h=16$ nello standard e $d_h=64$ nella variante. Ogni testa calcola $\operatorname{softmax}(QK^\top/\sqrt{d_h}+M)V$, con proiezioni apprese. Nell'encoder ogni parola può leggere tutte le posizioni italiane valide. Nel decoder una maschera causale impedisce di leggere il futuro inglese. La cross-attention usa query del prefisso e chiavi e valori dell'encoder. La GRU inizializza invece il decoder con l'ultimo stato italiano di 128 componenti. Il decoder ricorrente conserva poi l'informazione in quello stato.
+\newpage
+\section{Qualità delle traduzioni e costo}
+I tre modelli ricevono gli stessi batch di 128 coppie, gli stessi prefissi di riferimento traslati di una posizione e Adam con tasso 0,0015. La loss è la log-verosimiglianza negativa (NLL) media sui token diversi da \pad. Si ripristina il minimo di validazione, con pazienza di dieci epoche. In test si genera con argmax da \bos\ fino a \eos\ o a 13 passi. L'exact match (EM) conta le ipotesi uguali ad almeno un riferimento. chrF confronta $n$-grammi di caratteri di ordine 1--6, con $\beta=2$. Ogni sorgente contribuisce una sola volta alla valutazione.
+\begin{center}
+\captionof{table}{Budget effettivo e qualità. Le epoche indicano quella selezionata e il totale. I minuti comprendono training e validazione su CPU.}
+\small
+\begin{tabular}{lrrrrrr}
+\toprule Modello & Parametri & Epoche & Aggiorn. & Minuti & EM (\%) & chrF \\ \midrule
+Standard & 1.487.284 & 9/19 & 2.983 & 3,8 & 22,79 & 58,11 \\
+Teste larghe & 1.785.652 & 9/19 & 2.983 & 5,3 & 24,41 & 59,86 \\
+GRU & 1.791.156 & 24/34 & 5.338 & 4,6 & 2,39 & 29,87 \\
+\bottomrule
+\end{tabular}
+\end{center}
+Lo standard supera la GRU di 28,23 punti chrF e di 20,40 punti percentuali di EM, pur avendo meno parametri e aggiornamenti. Allargando le teste si guadagnano altri 1,75 punti chrF a parità di 2.983 aggiornamenti. Il costo è di 298.368 parametri aggiuntivi e circa 92 secondi in più. La variante risolve 149 casi persi dallo standard e ne perde 111 che lo standard risolve.
+\begin{center}
+\captionof{table}{chrF di corpus per gruppo di sorgenti. La soglia di otto token è il terzo quartile delle sorgenti distinte di training.}
+\small
+\begin{tabular}{lrrrr}
+\toprule Sorgenti & $n$ & Standard & Teste larghe & GRU \\ \midrule
+Almeno 8 token & 577 & 55,93 & 57,41 & 28,02 \\
+Meno di 8 token & 1.766 & 59,18 & 61,06 & 30,78 \\
+Con marcatore negativo & 426 & 61,79 & 63,24 & 34,34 \\
+Senza marcatore & 1.917 & 57,20 & 59,02 & 28,77 \\
+Almeno un UNK italiano & 495 & 35,71 & 37,24 & 23,05 \\
+Italiano tutto noto & 1.848 & 64,44 & 66,19 & 31,80 \\
+\bottomrule
+\end{tabular}
+\end{center}
+Il limite più evidente è lessicale. Tutte le 534 frasi esatte dello standard e le 572 della variante provengono dalle 1.848 sorgenti interamente note. Sulle 495 con almeno un \unk\ entrambi mantengono sovrapposizioni parziali, ma nessuno dei due ottiene un EM. Le frasi con marcatore negativo hanno un chrF più alto del complemento. Il punteggio valuta l'intera frase e non isola la correttezza della negazione.
+\begin{center}
+\begin{tikzpicture}[x=1cm,y=1cm,font=\scriptsize]
+\begin{scope}[xshift=0.0cm]
+\draw (0,0) -- (3.8,0);
+\draw (0,0) -- (0,1.9);
+\draw (0.000,0) -- ++(0,-.055) node[below] {0};
+\draw (0.950,0) -- ++(0,-.055) node[below] {10};
+\draw (1.900,0) -- ++(0,-.055) node[below] {20};
+\draw (2.850,0) -- ++(0,-.055) node[below] {30};
+\draw (3.800,0) -- ++(0,-.055) node[below] {40};
+\draw (0,0.000) -- ++(-.055,0) node[left] {0};
+\draw (0,0.760) -- ++(-.055,0) node[left] {2};
+\draw (0,1.520) -- ++(-.055,0) node[left] {4};
+\draw[black,thick] plot coordinates {(0.095,1.782) (0.190,1.180) (0.285,0.913) (0.380,0.722) (0.475,0.580) (0.570,0.472) (0.665,0.391) (0.760,0.329) (0.855,0.281) (0.950,0.246) (1.045,0.218) (1.140,0.196) (1.235,0.181) (1.330,0.168) (1.425,0.156) (1.520,0.147) (1.615,0.138) (1.710,0.132) (1.805,0.126)};
+\draw[black,dashed,thick] plot coordinates {(0.095,1.328) (0.190,1.024) (0.285,0.837) (0.380,0.720) (0.475,0.651) (0.570,0.613) (0.665,0.593) (0.760,0.588) (0.855,0.586) (0.950,0.589) (1.045,0.591) (1.140,0.595) (1.235,0.606) (1.330,0.611) (1.425,0.621) (1.520,0.624) (1.615,0.631) (1.710,0.635) (1.805,0.636)};
+\fill (0.855,0.586) circle (1.7pt);
+\node at (1.9,2.15) {Standard};
+\end{scope}
+\begin{scope}[xshift=4.65cm]
+\draw (0,0) -- (3.8,0);
+\draw (0,0) -- (0,1.9);
+\draw (0.000,0) -- ++(0,-.055) node[below] {0};
+\draw (0.950,0) -- ++(0,-.055) node[below] {10};
+\draw (1.900,0) -- ++(0,-.055) node[below] {20};
+\draw (2.850,0) -- ++(0,-.055) node[below] {30};
+\draw (3.800,0) -- ++(0,-.055) node[below] {40};
+\draw (0,0.000) -- ++(-.055,0) node[left] {0};
+\draw (0,0.760) -- ++(-.055,0) node[left] {2};
+\draw (0,1.520) -- ++(-.055,0) node[left] {4};
+\draw[black,thick] plot coordinates {(0.095,1.772) (0.190,1.143) (0.285,0.860) (0.380,0.667) (0.475,0.530) (0.570,0.429) (0.665,0.352) (0.760,0.294) (0.855,0.252) (0.950,0.217) (1.045,0.192) (1.140,0.176) (1.235,0.160) (1.330,0.148) (1.425,0.138) (1.520,0.130) (1.615,0.123) (1.710,0.117) (1.805,0.112)};
+\draw[black,dashed,thick] plot coordinates {(0.095,1.319) (0.190,0.981) (0.285,0.798) (0.380,0.701) (0.475,0.635) (0.570,0.601) (0.665,0.592) (0.760,0.582) (0.855,0.581) (0.950,0.589) (1.045,0.589) (1.140,0.601) (1.235,0.601) (1.330,0.605) (1.425,0.623) (1.520,0.624) (1.615,0.635) (1.710,0.632) (1.805,0.642)};
+\fill (0.855,0.581) circle (1.7pt);
+\node at (1.9,2.15) {Teste larghe};
+\end{scope}
+\begin{scope}[xshift=9.3cm]
+\draw (0,0) -- (3.8,0);
+\draw (0,0) -- (0,1.9);
+\draw (0.000,0) -- ++(0,-.055) node[below] {0};
+\draw (0.950,0) -- ++(0,-.055) node[below] {10};
+\draw (1.900,0) -- ++(0,-.055) node[below] {20};
+\draw (2.850,0) -- ++(0,-.055) node[below] {30};
+\draw (3.800,0) -- ++(0,-.055) node[below] {40};
+\draw (0,0.000) -- ++(-.055,0) node[left] {0};
+\draw (0,0.760) -- ++(-.055,0) node[left] {2};
+\draw (0,1.520) -- ++(-.055,0) node[left] {4};
+\draw[black,thick] plot coordinates {(0.095,1.850) (0.190,1.447) (0.285,1.285) (0.380,1.170) (0.475,1.077) (0.570,1.000) (0.665,0.934) (0.760,0.876) (0.855,0.826) (0.950,0.781) (1.045,0.740) (1.140,0.703) (1.235,0.669) (1.330,0.638) (1.425,0.610) (1.520,0.582) (1.615,0.559) (1.710,0.536) (1.805,0.515) (1.900,0.495) (1.995,0.477) (2.090,0.460) (2.185,0.442) (2.280,0.428) (2.375,0.412) (2.470,0.398) (2.565,0.386) (2.660,0.373) (2.755,0.361) (2.850,0.351) (2.945,0.339) (3.040,0.330) (3.135,0.319) (3.230,0.311)};
+\draw[black,dashed,thick] plot coordinates {(0.095,1.557) (0.190,1.379) (0.285,1.275) (0.380,1.201) (0.475,1.144) (0.570,1.101) (0.665,1.067) (0.760,1.039) (0.855,1.019) (0.950,1.001) (1.045,0.987) (1.140,0.978) (1.235,0.966) (1.330,0.958) (1.425,0.954) (1.520,0.946) (1.615,0.941) (1.710,0.939) (1.805,0.933) (1.900,0.934) (1.995,0.931) (2.090,0.931) (2.185,0.927) (2.280,0.927) (2.375,0.928) (2.470,0.931) (2.565,0.930) (2.660,0.931) (2.755,0.928) (2.850,0.933) (2.945,0.934) (3.040,0.935) (3.135,0.935) (3.230,0.937)};
+\fill (2.280,0.927) circle (1.7pt);
+\node at (1.9,2.15) {GRU};
+\end{scope}
+\end{tikzpicture}
+\captionof{figure}{NLL per token per epoca. Il training è in linea continua, la validazione tratteggiata. Il punto indica i pesi selezionati.}
+\end{center}
+\newpage
+\section{Dalle probabilità locali alle frasi}
+\begin{center}
+\captionof{table}{Otto traduzioni greedy del Transformer standard. I riferimenti e le ipotesi sono riportati nella forma normalizzata usata per l'EM. Testi Tatoeba di Guybrush88 (IT), CK e ddnktr (EN), CC BY 2.0 FR.}
+\small
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{.28\linewidth}YY@{}}
+\toprule Italiano & Un riferimento inglese & Generazione \\ \midrule
+tom non comprerà del pane. & tom won't buy bread. & tom doesn't buy bread. \\
+questo è il computer di tom. & this is tom's computer. & this is tom's computer. \\
+tom non conosce nessuno là. & tom doesn't know anyone there. & tom doesn't know anyone there. \\
+bevi birra o vino? & do you drink beer or wine? & do you drink beer or wine? \\
+tom si fida di lui. & tom trusts him. & tom trust him. \\
+tom pensava che mary fosse single. & tom thought that mary was single. & tom thought mary was single. \\
+a me non piace l'aglio. & i don't like garlic. & i don't like punk rock. \\
+a che gioco stai giocando? & what game are you playing? & what are you playing playing? \\
+\bottomrule
+\end{tabularx}
+\end{center}
+Il modello rende il possessivo italiano con il genitivo inglese in \dato{tom's computer} e la negazione con \dato{doesn't know anyone}. Nell'esempio su Mary omette \dato{that}, facoltativo in inglese. La traduzione conserva il significato ma perde l'EM. In \dato{tom trust him} manca invece l'accordo di terza persona. Il vocabolario inglese contiene \dato{trust} ma esclude \dato{trusts}. Per spiegare questa omissione occorre quindi esaminare anche il lessico di uscita.
+
+\paragraph{Che cosa cambia dopo il primo scarto?}
+Per \dato{a che gioco stai giocando?} il primo token è \dato{what}. Al passo 2 il modello sceglie \dato{are} al posto di \dato{game}. Al passo 4, con il prefisso vero \dato{what game are}, l'argmax è il corretto \dato{you}. Dopo il proprio prefisso \dato{what are you} emette invece \dato{playing}, poi lo ripete. Il primo errore modifica una decisione successiva osservabile.
+
+\paragraph{Perché l'accuratezza locale è più alta?}
+Con il riferimento come prefisso il Transformer standard sceglie l'ID corretto nel 75,51\% dei token di test. Nella traduzione libera l'intera frase coincide nel 22,79\% dei casi. Il primo valore pesa i token delle 2.500 coppie, incluso \eos, il secondo pesa le 2.343 sorgenti. Nel secondo esperimento ogni scelta entra nel contesto della successiva. Una sola parola alternativa può cambiare quel contesto ed è sufficiente per perdere l'EM.
+\newpage
+\section{Che cosa legge il decoder?}
+Alla domanda \dato{ti piace il tè o il caffè?} il Transformer risponde con la traduzione esatta \dato{do you like tea or coffee?}. Sostituendo \dato{tè} con \dato{caffè}, genera \dato{do you like coffee or coffee?}. La ripetizione rende insolita la domanda modificata, ma consente di vedere se entrambe le posizioni vengono tradotte.
+\begin{center}
+\begin{tabular}{@{}c@{\hspace{5mm}}c@{}}
+\begin{tikzpicture}[x=0.5278cm,y=0.31cm,font=\scriptsize]
+\rigaAttenzione{0}{do}{0.139564,0.273643,0.060286,0.010178,0.006415,0.013159,0.001816,0.475748,0.019190}
+\rigaAttenzione{1}{you}{0.791596,0.007365,0.044027,0.007090,0.007407,0.015433,0.002801,0.116956,0.007324}
+\rigaAttenzione{2}{like}{0.000801,0.981389,0.001642,0.004897,0.000075,0.000079,0.000217,0.010822,0.000078}
+\rigaAttenzione{3}{tea}{0.052872,0.020500,0.086693,0.652332,0.107254,0.016436,0.050531,0.007006,0.006377}
+\rigaAttenzione{4}{or}{0.112136,0.001748,0.027525,0.084396,0.731733,0.018242,0.007030,0.003948,0.013242}
+\rigaAttenzione{5}{coffee}{0.009886,0.006084,0.146432,0.075936,0.310241,0.296015,0.141949,0.001723,0.011735}
+\rigaAttenzione{6}{?}{0.034910,0.016582,0.029761,0.034222,0.294754,0.186092,0.154304,0.093451,0.155922}
+\rigaAttenzione{7}{EOS}{0.008311,0.085632,0.035104,0.007486,0.017081,0.121539,0.077435,0.010484,0.636928}
+\node[rotate=40,anchor=north east,inner sep=1pt] at (0.55,-8.08) {ti};
+\node[rotate=40,anchor=north east,inner sep=1pt] at (1.55,-8.08) {piace};
+\node[rotate=40,anchor=north east,inner sep=1pt] at (2.55,-8.08) {il};
+\node[rotate=40,anchor=north east,inner sep=1pt] at (3.55,-8.08) {tè};
+\node[rotate=40,anchor=north east,inner sep=1pt] at (4.55,-8.08) {o};
+\node[rotate=40,anchor=north east,inner sep=1pt] at (5.55,-8.08) {il};
+\node[rotate=40,anchor=north east,inner sep=1pt] at (6.55,-8.08) {caffè};
+\node[rotate=40,anchor=north east,inner sep=1pt] at (7.55,-8.08) {?};
+\node[rotate=40,anchor=north east,inner sep=1pt] at (8.55,-8.08) {EOS};
+\node[above] at (4.5,0) {Originale, testa 1};
+\end{tikzpicture} & \begin{tikzpicture}[x=0.5278cm,y=0.31cm,font=\scriptsize]
+\rigaAttenzione{0}{do}{0.014622,0.960721,0.010923,0.001128,0.004648,0.001388,0.000089,0.002019,0.004461}
+\rigaAttenzione{1}{you}{0.652132,0.146211,0.108205,0.045655,0.004968,0.018614,0.006892,0.002791,0.014533}
+\rigaAttenzione{2}{like}{0.005970,0.970907,0.005468,0.014332,0.000422,0.000442,0.000574,0.000624,0.001260}
+\rigaAttenzione{3}{tea}{0.003204,0.002281,0.002160,0.963792,0.000807,0.000316,0.027249,0.000083,0.000108}
+\rigaAttenzione{4}{or}{0.003885,0.000632,0.017176,0.037285,0.878718,0.017840,0.005710,0.036267,0.002487}
+\rigaAttenzione{5}{coffee}{0.004304,0.001890,0.003832,0.017507,0.060295,0.032643,0.775186,0.068885,0.035460}
+\rigaAttenzione{6}{?}{0.000381,0.000174,0.002704,0.000171,0.170857,0.042116,0.005266,0.738514,0.039818}
+\rigaAttenzione{7}{EOS}{0.027117,0.025801,0.020112,0.003376,0.082757,0.111271,0.095522,0.175739,0.458305}
+\node[rotate=40,anchor=north east,inner sep=1pt] at (0.55,-8.08) {ti};
+\node[rotate=40,anchor=north east,inner sep=1pt] at (1.55,-8.08) {piace};
+\node[rotate=40,anchor=north east,inner sep=1pt] at (2.55,-8.08) {il};
+\node[rotate=40,anchor=north east,inner sep=1pt] at (3.55,-8.08) {tè};
+\node[rotate=40,anchor=north east,inner sep=1pt] at (4.55,-8.08) {o};
+\node[rotate=40,anchor=north east,inner sep=1pt] at (5.55,-8.08) {il};
+\node[rotate=40,anchor=north east,inner sep=1pt] at (6.55,-8.08) {caffè};
+\node[rotate=40,anchor=north east,inner sep=1pt] at (7.55,-8.08) {?};
+\node[rotate=40,anchor=north east,inner sep=1pt] at (8.55,-8.08) {EOS};
+\node[above] at (4.5,0) {Originale, testa 2};
+\end{tikzpicture} \\[2pt]
+\begin{tikzpicture}[x=0.5278cm,y=0.31cm,font=\scriptsize]
+\rigaAttenzione{0}{do}{0.158108,0.253118,0.065922,0.008748,0.009397,0.016197,0.002072,0.466878,0.019560}
+\rigaAttenzione{1}{you}{0.824003,0.005815,0.039522,0.004589,0.007934,0.013970,0.002300,0.095705,0.006160}
+\rigaAttenzione{2}{like}{0.000937,0.977241,0.002220,0.008344,0.000197,0.000133,0.000349,0.010497,0.000080}
+\rigaAttenzione{3}{coffee}{0.020847,0.005990,0.051674,0.670303,0.179610,0.012505,0.054845,0.001589,0.002637}
+\rigaAttenzione{4}{or}{0.059953,0.018028,0.049152,0.047072,0.674970,0.053881,0.029625,0.016262,0.051057}
+\rigaAttenzione{5}{coffee}{0.007324,0.005602,0.131030,0.088035,0.266736,0.322019,0.161891,0.001752,0.015612}
+\rigaAttenzione{6}{?}{0.032402,0.022599,0.028930,0.014975,0.140812,0.184339,0.173851,0.146332,0.255760}
+\rigaAttenzione{7}{EOS}{0.006214,0.082350,0.026371,0.010974,0.009762,0.093421,0.060557,0.011550,0.698801}
+\node[rotate=40,anchor=north east,inner sep=1pt] at (0.55,-8.08) {ti};
+\node[rotate=40,anchor=north east,inner sep=1pt] at (1.55,-8.08) {piace};
+\node[rotate=40,anchor=north east,inner sep=1pt] at (2.55,-8.08) {il};
+\node[rotate=40,anchor=north east,inner sep=1pt] at (3.55,-8.08) {caffè};
+\node[rotate=40,anchor=north east,inner sep=1pt] at (4.55,-8.08) {o};
+\node[rotate=40,anchor=north east,inner sep=1pt] at (5.55,-8.08) {il};
+\node[rotate=40,anchor=north east,inner sep=1pt] at (6.55,-8.08) {caffè};
+\node[rotate=40,anchor=north east,inner sep=1pt] at (7.55,-8.08) {?};
+\node[rotate=40,anchor=north east,inner sep=1pt] at (8.55,-8.08) {EOS};
+\node[above] at (4.5,0) {Modificata, testa 1};
+\end{tikzpicture} & \begin{tikzpicture}[x=0.5278cm,y=0.31cm,font=\scriptsize]
+\rigaAttenzione{0}{do}{0.018196,0.950594,0.013319,0.000590,0.007751,0.002155,0.000116,0.002626,0.004654}
+\rigaAttenzione{1}{you}{0.696162,0.123908,0.114943,0.016793,0.005257,0.022031,0.006459,0.002384,0.012062}
+\rigaAttenzione{2}{like}{0.008221,0.972770,0.007912,0.006206,0.000881,0.000879,0.000923,0.000726,0.001481}
+\rigaAttenzione{3}{coffee}{0.005864,0.001614,0.003655,0.861463,0.004329,0.001011,0.121662,0.000188,0.000215}
+\rigaAttenzione{4}{or}{0.002187,0.001596,0.018597,0.005279,0.706506,0.040840,0.008368,0.204347,0.012280}
+\rigaAttenzione{5}{coffee}{0.005673,0.001853,0.003223,0.053194,0.033246,0.032348,0.702698,0.099546,0.068218}
+\rigaAttenzione{6}{?}{0.000438,0.000220,0.001936,0.000123,0.064261,0.030144,0.004485,0.827266,0.071128}
+\rigaAttenzione{7}{EOS}{0.022180,0.024500,0.014609,0.010476,0.040361,0.074999,0.063365,0.200006,0.549504}
+\node[rotate=40,anchor=north east,inner sep=1pt] at (0.55,-8.08) {ti};
+\node[rotate=40,anchor=north east,inner sep=1pt] at (1.55,-8.08) {piace};
+\node[rotate=40,anchor=north east,inner sep=1pt] at (2.55,-8.08) {il};
+\node[rotate=40,anchor=north east,inner sep=1pt] at (3.55,-8.08) {caffè};
+\node[rotate=40,anchor=north east,inner sep=1pt] at (4.55,-8.08) {o};
+\node[rotate=40,anchor=north east,inner sep=1pt] at (5.55,-8.08) {il};
+\node[rotate=40,anchor=north east,inner sep=1pt] at (6.55,-8.08) {caffè};
+\node[rotate=40,anchor=north east,inner sep=1pt] at (7.55,-8.08) {?};
+\node[rotate=40,anchor=north east,inner sep=1pt] at (8.55,-8.08) {EOS};
+\node[above] at (4.5,0) {Modificata, testa 2};
+\end{tikzpicture}
+\end{tabular}
+\par\smallskip{\scriptsize Peso\quad 0\,\begin{tikzpicture}[baseline=-.5ex,x=.03cm,y=.13cm]\foreach \x in {0,...,99}{\fill[black!\x] (\x,0) rectangle ++(1.02,1);}\draw[thin] (0,0) rectangle (100,1);\end{tikzpicture}\,1}
+\captionof{figure}{Cross-attention dell'ultimo strato del Transformer standard. Le righe indicano i token inglesi emessi, le colonne le posizioni italiane. Ogni riga somma a uno. La scala di grigio è comune ai quattro pannelli.}
+\end{center}
+Per il primo token \dato{do}, la testa 1 assegna il massimo al punto interrogativo (0,48), la testa 2 a \dato{piace} (0,96). Al quarto passo, dopo lo stesso prefisso \dato{do you like}, il peso sulla parola sostituita passa da 0,65 a 0,67 nella testa 1 e da 0,96 a 0,86 nella testa 2. Il token cambia anche se nella seconda testa il peso diminuisce. Il contesto dipende anche dai valori letti.
+
+\paragraph{Conclusioni e limiti.}
+Con la sorgente accessibile per posizione, entrambi i Transformer traducono meglio della GRU su questo test. La variante più larga ha il punteggio maggiore, ma il guadagno rispetto allo standard è più piccolo del divario tra architetture. L'esperimento usa un solo seed, frasi brevi e riferimenti finiti. Per attribuire un effetto alla singola testa servirebbe intervenire sul suo contributo al contesto e misurare la conseguente variazione dei logits.
+
+\paragraph{Assistenza AI e verifiche.}
+Lo studente ha guidato la generazione del notebook fornendo un prompt dettagliato a un LLM. 
+Ha poi esaminato i dati e revisionato il notebook prodotto apportando modifiche. Tra i vari contributi, lo studente ha 
+anche orientato scelte architetturali, tra il design delle quattro teste di attenzione da 16 componenti ciascuna e quattro da 64. 
+Alla revisione umana si è affiancato un controllo avversariale con un secondo modello di AI, incaricato di cercare 
+errori e incoerenze. 
+\end{document}

@@ -1,0 +1,82 @@
+[
+  {
+    "it":"a che gioco stai giocando?",
+    "riferimenti":[
+      "what game are you playing?"
+    ],
+    "Transformer":"what are you playing playing?",
+    "Transformer_teste_larghe":"what are you playing in the game?",
+    "GRU":"what do you like to see?",
+    "osservazione":"Nessuna coincidenza con i riferimenti. I modelli propongono traduzioni diverse."
+  },
+  {
+    "it":"mi serve un armadio nuovo.",
+    "riferimenti":[
+      "i need a new wardrobe."
+    ],
+    "Transformer":"i need a new new new new again.",
+    "Transformer_teste_larghe":"i need a new new new york.",
+    "GRU":"i need a new wardrobe.",
+    "osservazione":"Coincidenza con un riferimento: GRU"
+  },
+  {
+    "it":"a tom è piaciuto il regalo.",
+    "riferimenti":[
+      "tom liked the gift."
+    ],
+    "Transformer":"tom has been to church.",
+    "Transformer_teste_larghe":"tom liked the gift.",
+    "GRU":"tom is going to the park.",
+    "osservazione":"Coincidenza con un riferimento: Transformer_teste_larghe"
+  },
+  {
+    "it":"dobbiamo partire.",
+    "riferimenti":[
+      "we must leave."
+    ],
+    "Transformer":"we have to leave.",
+    "Transformer_teste_larghe":"we must leave.",
+    "GRU":"we must leave.",
+    "osservazione":"Coincidenza con un riferimento: Transformer_teste_larghe, GRU"
+  },
+  {
+    "it":"a noi piace il riso.",
+    "riferimenti":[
+      "we like rice."
+    ],
+    "Transformer":"we like rice.",
+    "Transformer_teste_larghe":"we like curry rice.",
+    "GRU":"we all the way.",
+    "osservazione":"Coincidenza con un riferimento: Transformer"
+  },
+  {
+    "it":"bevo raramente della birra.",
+    "riferimenti":[
+      "i seldom drink beer."
+    ],
+    "Transformer":"i seldom drink beer.",
+    "Transformer_teste_larghe":"i rarely drink beer.",
+    "GRU":"i seldom drink beer.",
+    "osservazione":"Coincidenza con un riferimento: Transformer, GRU"
+  },
+  {
+    "it":"a lei piace il couscous?",
+    "riferimenti":[
+      "do you like couscous?"
+    ],
+    "Transformer":"do you like couscous?",
+    "Transformer_teste_larghe":"do you like couscous?",
+    "GRU":"do you like the corsage?",
+    "osservazione":"Coincidenza con un riferimento: Transformer, Transformer_teste_larghe"
+  },
+  {
+    "it":"apprezzo il suo feedback.",
+    "riferimenti":[
+      "i appreciate your feedback."
+    ],
+    "Transformer":"i appreciate your feedback.",
+    "Transformer_teste_larghe":"i appreciate your feedback.",
+    "GRU":"i appreciate your feedback.",
+    "osservazione":"Coincidenza con un riferimento: Transformer, Transformer_teste_larghe, GRU"
+  }
+]

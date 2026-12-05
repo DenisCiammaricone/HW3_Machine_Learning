@@ -1,0 +1,447 @@
+\documentclass[a4paper,11pt]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage[italian]{babel}
+\usepackage[margin=27mm]{geometry}
+\usepackage{amsmath,booktabs,tabularx,tikz,caption}
+\usepackage[hidelinks]{hyperref}
+\captionsetup{hypcap=false}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\newcommand{\eos}{\texttt{<eos>}}
+\newcommand{\bos}{\texttt{<bos>}}
+\newcommand{\unk}{\texttt{<unk>}}
+\newcommand{\pad}{\texttt{<pad>}}
+\newcommand{\dato}[1]{\textit{#1}}
+% Una riga della matrice per ogni token inglese generato.
+% #1 = indice verticale, #2 = token, #3 = pesi sulle colonne italiane.
+\newcommand{\rigaAttenzione}[3]{%
+  \node[anchor=east,inner sep=2pt] at (0,{-#1-.5}) {#2};
+  \foreach \peso [count=\colonna from 0] in {#3}{%
+    \pgfmathsetmacro{\intensita}{100*\peso}
+    \filldraw[fill=black!\intensita,draw=black!22,line width=.2pt]
+      (\colonna,-#1) rectangle ++(1,-1);
+    \ifnumeriMappa
+      \ifdim\peso pt>.53pt\def\inchiostro{white}\else\def\inchiostro{black}\fi
+      \node[text=\inchiostro,font=\tiny,inner sep=0pt]
+        at ({\colonna+.5},{-#1-.5}) {\pgfmathprintnumber[fixed,precision=2,fixed zerofill,use comma]{\peso}};
+    \fi
+  }%
+}
+\newif\ifnumeriMappa
+\author{}
+\date{}
+\title{Traduzione italiano--inglese con attenzione e ricorrenza\\[4pt]\large Relazione tecnica sull'esperimento di Homework 3}
+\begin{document}
+\maketitle
+\begin{abstract}
+Su 2.343 sorgenti italiane tenute da parte, il Transformer standard raggiunge 58,11 chrF, il modello a teste larghe 59,86 e la GRU 29,87. La relazione ricostruisce il percorso dalla riga del corpus fino alla parola emessa, confronta capacità e budget effettivo e misura dove cambia la qualità. Le traduzioni, i prefissi e le matrici di attenzione provengono dai tre checkpoint scelti sulla validazione dell'esecuzione \texttt{8715a57a966c}.
+\end{abstract}
+\section{Domanda e unità di confronto}
+Una frase italiana fornisce informazioni che diventano rilevanti in punti diversi della frase inglese. Un sostantivo può servire sia per scegliere il soggetto sia, alcuni passi dopo, per accordare un verbo. Un encoder ricorrente può provare a conservare queste informazioni in un unico stato. Un encoder Transformer produce invece una rappresentazione per posizione, che il decoder può interrogare di nuovo dopo ogni parola emessa. Quale qualità di traduzione permettono questi due modi di condizionare il completamento, date frasi brevi e un campione di dimensioni contenute?
+
+Per una sorgente $s_{1:m}$ e una traduzione $y_{1:T}$ che comprende il simbolo di fine frase, entrambi i modelli stimano
+\[
+p_\theta(y_{1:T}\mid s_{1:m})=\prod_{t=1}^T p_\theta(y_t\mid y_{<t},s_{1:m}).
+\]
+L'addestramento parte da pesi casuali. Tre condizioni condividono split, tokenizzazione, obiettivo, ordine dei batch, regola di arresto e decoding. Il confronto aggiuntivo porta da 16 a 64 le componenti di ciascuna testa, mantenendo a 64 la larghezza dello stato residuo. Possiamo quindi confrontare la memoria ricorrente con l'accesso per posizione ed esaminare come cambia il risultato ampliando le proiezioni interne del Transformer.
+
+\paragraph{Unità di misura.}
+La loss e l'accuratezza locale attribuiscono peso ai token di ogni coppia. Per la traduzione libera l'unità è la sorgente italiana distinta, anche quando il corpus contiene più modi di tradurla. Il costo in tempo si riferisce ai passaggi di training e validazione effettivamente svolti su CPU. L'epoca di arresto misura la spesa complessiva, quella di minima loss di validazione identifica i pesi selezionati.
+\newpage
+\section{Dal corpus alle partizioni}
+La distribuzione locale ManyThings, datata 13 febbraio 2026, deriva da Tatoeba. Per ogni riga il primo campo è inglese, il secondo italiano e il terzo conserva il credito originale. Il manifest mantiene il testo normalizzato, la firma italiana, la lunghezza in entrambe le lingue, il numero di riga e l'attribuzione. Il modello riceve solo le sequenze di token.
+
+La normalizzazione applica Unicode NFKC, \textit{case folding} e conversione degli apostrofi tipografici. Gli spazi separano i token e la punteggiatura occupa posizioni proprie. Così \dato{l'acqua} è un token, mentre il punto interrogativo successivo ne aggiunge uno. La detokenizzazione ripristina una convenzione unica per gli spazi vicino alla punteggiatura. Prima del campionamento si eliminano le coppie italiano--inglese identiche dopo normalizzazione. Il limite di 12 token vale separatamente per ogni lingua e precede l'aggiunta dei simboli speciali.
+
+Delle 403.478 righe lette, 13 sono duplicati di coppia e 7.553 sono escluse dal filtro. Restano 395.912 coppie. La firma italiana elimina spazi e caratteri diversi da lettere e cifre. Varianti come \dato{vieni?} e \dato{vieni!} possono quindi condividere gruppo, pur restando input differenti per il modello. Si ordinano e si mescolano le firme con seed 37, si accumulano gruppi interi fino al budget e si taglia il campione ai confini dei gruppi. Questo spiega il lieve scarto dalle dimensioni nominali 20.000/2.500/2.500.
+
+\begin{center}
+\captionof{table}{Composizione delle partizioni. Le medie si riferiscono ai token per coppia prima dei simboli speciali.}
+\begin{tabular}{lrrrrr}
+\toprule Partizione & Coppie & Sorgenti & Firme & Media IT & Media EN \\ \midrule
+Training & 20.001 & 18.581 & 18.433 & 6,30 & 6,42 \\
+Validazione & 2.499 & 2.270 & 2.245 & 6,26 & 6,40 \\
+Test & 2.500 & 2.343 & 2.328 & 6,31 & 6,46 \\ \bottomrule
+\end{tabular}
+\end{center}
+L'intersezione tra ogni coppia di partizioni è vuota sia per frase italiana normalizzata sia per firma. Il criterio protegge da cambi di punteggiatura, ma una parafrasi con parole diverse può restare in un altro split. Inoltre sorgenti distinte possono avere una traduzione inglese identica. In test, 299 sorgenti hanno almeno un riferimento inglese già apparso nel training, un fatto compatibile con il vincolo imposto sul lato italiano.
+
+\paragraph{Riferimenti disponibili.}
+In test 2.206 sorgenti hanno un solo riferimento, 121 ne hanno due, 13 ne hanno tre, due ne hanno quattro e una ne ha cinque. Trattare ogni riga come un test autonomo darebbe più peso agli input ricchi di varianti e potrebbe penalizzare un'ipotesi che coincide con un'altra traduzione osservata.
+\newpage
+\section{Lessico, batch e obiettivo di apprendimento}
+I due vocabolari sono stimati solo sul training. Le parole sono ordinate per frequenza decrescente e poi alfabeticamente. Il limite di 80.000 voci e la soglia di una occorrenza conservano tutti i tipi osservati nel training, 8.900 italiani e 5.552 inglesi. In ciascuna lingua si aggiungono \pad, \unk, \bos\ e \eos\ con ID 0, 1, 2 e 3. Gli altri ID appartengono a vocabolari distinti. Ben 4.312 tipi italiani e 2.354 inglesi compaiono una volta sola. Essere presenti nel vocabolario garantisce un ID distinto, ma una sola occorrenza offre poco contesto da cui apprendere un significato.
+
+\begin{center}
+\captionof{table}{Token originali e occorrenze mappate a \unk. Il denominatore include la punteggiatura ed esclude i simboli aggiunti.}
+\begin{tabular}{lrrrrrr}
+\toprule & \multicolumn{3}{c}{Italiano} & \multicolumn{3}{c}{Inglese} \\
+ & Token & UNK & \% & Token & UNK & \% \\ \midrule
+Training & 125.915 & 0 & 0,00 & 128.316 & 0 & 0,00 \\
+Validazione & 15.643 & 589 & 3,77 & 15.992 & 299 & 1,87 \\
+Test & 15.771 & 576 & 3,65 & 16.147 & 306 & 1,90 \\ \bottomrule
+\end{tabular}
+\end{center}
+Un token italiano sconosciuto fa confluire possibili parole diverse nello stesso embedding. Sul lato inglese una parola fuori vocabolario pone un vincolo ancora più diretto. Il decoder può emettere solo ID presenti nel proprio lessico. In 253 sorgenti di test \emph{ogni} riferimento ha almeno un token inglese fuori vocabolario. L'EM teoricamente raggiungibile sull'intero test è dunque al più $2.090/2.343=89,20\%$, anche traducendo perfettamente le restanti sorgenti.
+
+\paragraph{Che cosa entra nel decoder.}
+L'encoder riceve gli ID italiani seguiti da \eos. Data la traduzione di esempio \dato{the cat sleeps}, il batch del decoder contiene le seguenti due righe logiche.
+\begin{center}
+\begin{tabular}{lcccc}
+\toprule Posizione & 1 & 2 & 3 & 4 \\ \midrule
+Ingresso & \bos & the & cat & sleeps \\
+Etichetta & the & cat & sleeps & \eos \\ \bottomrule
+\end{tabular}
+\end{center}
+Si completa ogni batch con \pad\ a destra, separatamente per sorgenti e target. I logits hanno forma $B\times T\times |V_{\mathrm{EN}}|$. La cross-entropy si calcola per le sole etichette valide, incluso \eos. Per ciascun aggiornamento si divide la somma delle loss per il numero di tali etichette nel batch. Una passata completa di training contiene 148.317 etichette valide, compresi 20.001 fine frase. Predire il token successivo dopo \dato{the cat} durante il training usa entrambe le parole corrette. Durante la generazione la seconda parola potrebbe già essere diversa.
+\newpage
+\section{Architetture e capacità effettiva}
+\paragraph{Rappresentazioni e proiezioni.}
+Ogni embedding del Transformer è moltiplicato per $\sqrt{64}$ e sommato a un vettore sinusoidale fisso di posizione. La posizione permette di distinguere sequenze con gli stessi token in ordine diverso. Date matrici di stati $U$ (chi interroga) e $Z$ (da cui si legge), ogni testa realizza
+\[
+Q=UW_Q+b_Q,\quad K=ZW_K+b_K,\quad V=ZW_V+b_V,\qquad
+A=\operatorname{softmax}_{j}\!\left(\frac{QK^\top}{\sqrt{d_h}}+M\right).
+\]
+Qui $M_{ij}$ vale zero per una chiave ammessa e $-\infty$ per una chiave vietata. La riga $A_{i,:}$ pesa le righe di $V$. Le uscite $AV$ delle quattro teste vengono concatenate e proiettate mediante $W_O$. Le proiezioni sono apprese separatamente per modulo. Il dropout agisce anche sui pesi di attenzione durante il training. Le mappe diagnostiche provengono dalla generazione con il modello in valutazione.
+
+\paragraph{Tre impieghi della stessa operazione.}
+Nella self-attention dell'encoder sia $U$ sia $Z$ provengono dagli stati italiani. Tutte le chiavi sorgente diverse da \pad\ sono leggibili. Nella self-attention del decoder query, chiavi e valori provengono dal prefisso inglese. Si combinano la maschera delle chiavi \pad\ e quella triangolare che vieta le posizioni future. Nella cross-attention $U$ proviene dal decoder aggiornato e $Z$ dalla memoria italiana. La riga del passo corrente può assegnare masse diverse alle stesse posizioni lette al passo precedente. Ogni sottoblocco usa normalizzazione prima della trasformazione e somma residua. Ciascuno dei due strati per pila termina con una FFN posizione per posizione $64\to192\to64$ con ReLU. Una normalizzazione finale precede l'uscita di ogni pila.
+
+\paragraph{Baseline e variante.}
+La GRU usa embedding da 64 e un singolo strato ricorrente da 128 per encoder e decoder. Il packing conserva l'ultimo stato valido anche nei batch con padding. Questo stato inizializza il decoder. Nei passi successivi il decoder riceve il token inglese e aggiorna il proprio stato. Nel Transformer standard $d_h=16$. Nella variante $d_h=64$, quindi le quattro teste producono insieme 256 componenti prima della proiezione a 64.
+
+\begin{center}
+\captionof{table}{Parametri addestrabili per componente, inclusi i bias. Le posizioni sinusoidali sono fisse.}
+\small
+\begin{tabular}{lrrr}
+\toprule Componente & Standard & Teste larghe & GRU \\ \midrule
+Embedding IT e EN & 925.440 & 925.440 & 925.440 \\
+Encoder oltre l'embedding & 83.584 & 183.040 & 74.496 \\
+Decoder oltre l'embedding e l'uscita & 117.120 & 316.032 & 74.496 \\
+Proiezione al lessico inglese & 361.140 & 361.140 & 716.724 \\ \midrule
+Totale & 1.487.284 & 1.785.652 & 1.791.156 \\ \bottomrule
+\end{tabular}
+\end{center}
+\newpage
+\section{Addestramento, controlli e scelta dei pesi}
+Adam usa tasso fisso 0,0015. Il dropout è 0,1 e la norma globale del gradiente è limitata a 1. Ogni epoca comprende 157 aggiornamenti con batch fino a 128 coppie. Il seed base è 37. Al principio di ogni epoca il codice reimposta i generatori con il seed base più l'indice dell'epoca. Un generatore dedicato assegna ai tre modelli la stessa permutazione delle coppie nell'epoca corrispondente. La validazione resta separata dal gradiente.
+
+Il criterio di selezione è il minimo della NLL di validazione. Solo una riduzione stretta sostituisce il checkpoint migliore. Il massimo consentito è 150 epoche, con arresto dopo dieci epoche consecutive senza miglioramento. Alla fine di ogni epoca si salvano pesi correnti, stato di Adam, storia e copia dei migliori pesi. I tempi comprendono training e validazione. La scrittura del checkpoint e la generazione sul test cadono fuori dall'intervallo cronometrato.
+\begin{center}
+\captionof{table}{Budget realmente speso. L'epoca scelta fornisce i pesi usati per il test. Il tempo è espresso in minuti.}
+\small
+\begin{tabular}{lrrrrr}
+\toprule Modello & Scelta & Eseguite & Aggiornamenti & Minuti & NLL val. minima \\ \midrule
+Standard & 9 & 19 & 2.983 & 3,76 & 1,541 \\
+Teste larghe & 9 & 19 & 2.983 & 5,29 & 1,529 \\
+GRU & 24 & 34 & 5.338 & 4,60 & 2,439 \\
+\bottomrule
+\end{tabular}
+\end{center}
+\begin{center}
+\begin{tikzpicture}[x=1cm,y=1cm,font=\scriptsize]
+\begin{scope}[xshift=0.0cm]
+\draw (0,0) -- (3.8,0);
+\draw (0,0) -- (0,1.9);
+\draw (0.000,0) -- ++(0,-.055) node[below] {0};
+\draw (0.950,0) -- ++(0,-.055) node[below] {10};
+\draw (1.900,0) -- ++(0,-.055) node[below] {20};
+\draw (2.850,0) -- ++(0,-.055) node[below] {30};
+\draw (3.800,0) -- ++(0,-.055) node[below] {40};
+\draw (0,0.000) -- ++(-.055,0) node[left] {0};
+\draw (0,0.760) -- ++(-.055,0) node[left] {2};
+\draw (0,1.520) -- ++(-.055,0) node[left] {4};
+\draw[black,thick] plot coordinates {(0.095,1.782) (0.190,1.180) (0.285,0.913) (0.380,0.722) (0.475,0.580) (0.570,0.472) (0.665,0.391) (0.760,0.329) (0.855,0.281) (0.950,0.246) (1.045,0.218) (1.140,0.196) (1.235,0.181) (1.330,0.168) (1.425,0.156) (1.520,0.147) (1.615,0.138) (1.710,0.132) (1.805,0.126)};
+\draw[black,dashed,thick] plot coordinates {(0.095,1.328) (0.190,1.024) (0.285,0.837) (0.380,0.720) (0.475,0.651) (0.570,0.613) (0.665,0.593) (0.760,0.588) (0.855,0.586) (0.950,0.589) (1.045,0.591) (1.140,0.595) (1.235,0.606) (1.330,0.611) (1.425,0.621) (1.520,0.624) (1.615,0.631) (1.710,0.635) (1.805,0.636)};
+\fill (0.855,0.586) circle (1.7pt);
+\node at (1.9,2.15) {Standard};
+\end{scope}
+\begin{scope}[xshift=4.65cm]
+\draw (0,0) -- (3.8,0);
+\draw (0,0) -- (0,1.9);
+\draw (0.000,0) -- ++(0,-.055) node[below] {0};
+\draw (0.950,0) -- ++(0,-.055) node[below] {10};
+\draw (1.900,0) -- ++(0,-.055) node[below] {20};
+\draw (2.850,0) -- ++(0,-.055) node[below] {30};
+\draw (3.800,0) -- ++(0,-.055) node[below] {40};
+\draw (0,0.000) -- ++(-.055,0) node[left] {0};
+\draw (0,0.760) -- ++(-.055,0) node[left] {2};
+\draw (0,1.520) -- ++(-.055,0) node[left] {4};
+\draw[black,thick] plot coordinates {(0.095,1.772) (0.190,1.143) (0.285,0.860) (0.380,0.667) (0.475,0.530) (0.570,0.429) (0.665,0.352) (0.760,0.294) (0.855,0.252) (0.950,0.217) (1.045,0.192) (1.140,0.176) (1.235,0.160) (1.330,0.148) (1.425,0.138) (1.520,0.130) (1.615,0.123) (1.710,0.117) (1.805,0.112)};
+\draw[black,dashed,thick] plot coordinates {(0.095,1.319) (0.190,0.981) (0.285,0.798) (0.380,0.701) (0.475,0.635) (0.570,0.601) (0.665,0.592) (0.760,0.582) (0.855,0.581) (0.950,0.589) (1.045,0.589) (1.140,0.601) (1.235,0.601) (1.330,0.605) (1.425,0.623) (1.520,0.624) (1.615,0.635) (1.710,0.632) (1.805,0.642)};
+\fill (0.855,0.581) circle (1.7pt);
+\node at (1.9,2.15) {Teste larghe};
+\end{scope}
+\begin{scope}[xshift=9.3cm]
+\draw (0,0) -- (3.8,0);
+\draw (0,0) -- (0,1.9);
+\draw (0.000,0) -- ++(0,-.055) node[below] {0};
+\draw (0.950,0) -- ++(0,-.055) node[below] {10};
+\draw (1.900,0) -- ++(0,-.055) node[below] {20};
+\draw (2.850,0) -- ++(0,-.055) node[below] {30};
+\draw (3.800,0) -- ++(0,-.055) node[below] {40};
+\draw (0,0.000) -- ++(-.055,0) node[left] {0};
+\draw (0,0.760) -- ++(-.055,0) node[left] {2};
+\draw (0,1.520) -- ++(-.055,0) node[left] {4};
+\draw[black,thick] plot coordinates {(0.095,1.850) (0.190,1.447) (0.285,1.285) (0.380,1.170) (0.475,1.077) (0.570,1.000) (0.665,0.934) (0.760,0.876) (0.855,0.826) (0.950,0.781) (1.045,0.740) (1.140,0.703) (1.235,0.669) (1.330,0.638) (1.425,0.610) (1.520,0.582) (1.615,0.559) (1.710,0.536) (1.805,0.515) (1.900,0.495) (1.995,0.477) (2.090,0.460) (2.185,0.442) (2.280,0.428) (2.375,0.412) (2.470,0.398) (2.565,0.386) (2.660,0.373) (2.755,0.361) (2.850,0.351) (2.945,0.339) (3.040,0.330) (3.135,0.319) (3.230,0.311)};
+\draw[black,dashed,thick] plot coordinates {(0.095,1.557) (0.190,1.379) (0.285,1.275) (0.380,1.201) (0.475,1.144) (0.570,1.101) (0.665,1.067) (0.760,1.039) (0.855,1.019) (0.950,1.001) (1.045,0.987) (1.140,0.978) (1.235,0.966) (1.330,0.958) (1.425,0.954) (1.520,0.946) (1.615,0.941) (1.710,0.939) (1.805,0.933) (1.900,0.934) (1.995,0.931) (2.090,0.931) (2.185,0.927) (2.280,0.927) (2.375,0.928) (2.470,0.931) (2.565,0.930) (2.660,0.931) (2.755,0.928) (2.850,0.933) (2.945,0.934) (3.040,0.935) (3.135,0.935) (3.230,0.937)};
+\fill (2.280,0.927) circle (1.7pt);
+\node at (1.9,2.15) {GRU};
+\end{scope}
+\end{tikzpicture}
+\captionof{figure}{NLL per token in funzione dell'epoca. Linea continua per il training, tratteggiata per la validazione. Il punto individua il minimo di validazione. Le scale sono comuni ai tre pannelli.}
+\end{center}
+Per il Transformer standard la NLL di training scende da 0,740 all'epoca 9 a 0,332 all'epoca 19, mentre quella di validazione sale da 1,541 a 1,674. Anche l'accuratezza di validazione cresce, dal 76,21\% al 77,92\%. La NLL dipende dalla probabilità assegnata al token corretto, l'accuratezza solo dall'identità dell'argmax. Il criterio scelto preferisce l'epoca 9.
+
+\paragraph{Controlli prima del training.}
+Su un batch sintetico con lunghezze diverse il notebook verifica shift, forma e finitezza dei logits, invarianza rispetto a \pad\ aggiunti alla sorgente e invarianza della loss rispetto ai logits su etichette \pad. Alterando l'ultimo token del decoder si controlla che i logits precedenti coincidano entro tolleranza. Nei Transformer si verifica inoltre che ciascuna riga di attenzione sommi a uno e che le chiavi vietate abbiano peso inferiore a $10^{-7}$. Queste prove riguardano il flusso di informazione, anche quando i pesi sono ancora casuali.
+\newpage
+\section{Valutazione sul test}
+Il Transformer codifica la sorgente una volta e ricalcola il decoder sul prefisso che cresce. La GRU fa avanzare il proprio stato ricorrente di un passo. Entrambi partono da \bos, escludono \bos\ e \pad\ dall'argmax e si arrestano al primo \eos\ o dopo 13 scelte. Ogni checkpoint genera una sola volta per ciascuna delle 2.343 sorgenti. I riferimenti sono detokenizzati e conservano le parole originali, comprese quelle fuori vocabolario.
+
+L'exact match (EM) assegna uno se l'intera stringa generata coincide con almeno uno dei riferimenti disponibili. chrF calcola la sovrapposizione di $n$-grammi di caratteri di ordine 1--6, escludendo gli spazi. Il parametro $\beta=2$ dà più peso al richiamo. SacreBLEU seleziona per ciascuna sorgente il riferimento con chrF migliore e aggrega le statistiche a livello di corpus. Il valore riportato è su scala 0--100. Una flessione simile può conservare molti caratteri anche quando cambia il numero o il tempo verbale. Per questo accompagniamo le due metriche con la lettura delle traduzioni.
+
+\begin{center}
+\captionof{table}{Prestazioni dei checkpoint selezionati. TF indica il teacher forcing sulle 18.647 etichette del test. Le ultime tre colonne riguardano le traduzioni libere.}
+\small
+\begin{tabular}{lrrrrr}
+\toprule Modello & NLL TF & Acc. TF (\%) & Esatte & EM (\%) & chrF \\ \midrule
+Standard & 1,607 & 75,51 & 534 & 22,79 & 58,11 \\
+Teste larghe & 1,553 & 76,16 & 572 & 24,41 & 59,86 \\
+GRU & 2,502 & 59,26 & 56 & 2,39 & 29,87 \\
+\bottomrule
+\end{tabular}
+\end{center}
+Lo standard supera la GRU di 28,23 punti chrF e di 20,40 punti percentuali di EM, pur avendo meno parametri e aggiornamenti. Allargando le teste si guadagnano altri 1,75 punti chrF a parità di 2.983 aggiornamenti. Il costo è di 298.368 parametri aggiuntivi e circa 92 secondi in più. La variante risolve 149 casi persi dallo standard e ne perde 111 che lo standard risolve. Cinque sequenze per ciascun Transformer e nove per la GRU raggiungono il limite senza \eos. Nessun modello emette \unk\ sul test.
+
+\paragraph{Confronto appaiato.}
+Le tre ipotesi relative alla stessa sorgente possono riuscire o fallire insieme. Per stimare quanto i divari dipendano dalla composizione del test, abbiamo ricampionato con reinserimento le 2.328 firme italiane, mantenendo unite le relative sorgenti e le predizioni di tutti i modelli. Per 2.000 campioni (seed 37) abbiamo ricalcolato EM e chrF di corpus e preso i percentili 2,5 e 97,5 delle differenze. Gli intervalli descrivono il ricampionamento del test a pesi fissati. La variabilità tra addestramenti richiederebbe altri seed.
+\begin{center}
+\captionof{table}{Differenze osservate e intervalli bootstrap appaiati al 95\%. EM è in punti percentuali e chrF in punti di metrica.}
+\small
+\begin{tabular}{lrr}
+\toprule Primo modello meno secondo & $\Delta$ EM [intervallo] & $\Delta$ chrF [intervallo] \\ \midrule
+Standard meno GRU & 20,40 [18,71; 22,17] & 28,23 [27,19; 29,29] \\
+Teste larghe meno Standard & 1,62 [0,26; 2,99] & 1,75 [0,96; 2,53] \\
+Teste larghe meno GRU & 22,02 [20,28; 23,78] & 29,99 [28,91; 31,04] \\
+\bottomrule
+\end{tabular}
+\end{center}
+\newpage
+\section{Dove cambia la qualità}
+Le frasi lunghe hanno almeno otto token italiani prima di \eos, punteggiatura inclusa. La soglia è il terzo quartile delle 18.581 sorgenti distinte di training. Per la negazione si cerca almeno uno tra \dato{non}, \dato{mai}, \dato{nessuno}, \dato{nessuna}, \dato{niente}, \dato{nulla} e \dato{né}. Questo indicatore lessicale può includere impieghi diversi della stessa parola e non esaurisce tutte le costruzioni negative. Inoltre 147 delle 426 sorgenti con marcatore sono anche lunghe.
+\begin{center}
+\captionof{table}{Sottoinsiemi del test e rispettivi complementi. Le colonne riportano EM in percentuale e chrF di corpus per ciascun modello.}
+\small
+\begin{tabular}{lrrrrrrr}
+\toprule & & \multicolumn{2}{c}{Standard} & \multicolumn{2}{c}{Teste larghe} & \multicolumn{2}{c}{GRU} \\
+Gruppo & $n$ & EM & chrF & EM & chrF & EM & chrF \\ \midrule
+Almeno 8 token & 577 & 14,04 & 55,93 & 16,29 & 57,41 & 0,69 & 28,02 \\
+Meno di 8 token & 1.766 & 25,65 & 59,18 & 27,07 & 61,06 & 2,94 & 30,78 \\
+Con marcatore negativo & 426 & 22,77 & 61,79 & 23,71 & 63,24 & 1,64 & 34,34 \\
+Senza marcatore & 1.917 & 22,80 & 57,20 & 24,57 & 59,02 & 2,56 & 28,77 \\
+Almeno un UNK italiano & 495 & 0,00 & 35,71 & 0,00 & 37,24 & 0,61 & 23,05 \\
+Italiano tutto noto & 1.848 & 28,90 & 64,44 & 30,95 & 66,19 & 2,87 & 31,80 \\
+\bottomrule
+\end{tabular}
+\end{center}
+Il limite più evidente è lessicale. Tutte le 534 frasi esatte dello standard e le 572 della variante provengono dalle 1.848 sorgenti interamente note. Sulle 495 con almeno un \unk\ entrambi mantengono sovrapposizioni parziali, ma nessuno dei due ottiene un EM. Le frasi con marcatore negativo hanno un chrF più alto del complemento. Il punteggio valuta l'intera frase e non isola la correttezza della negazione.
+
+\paragraph{Lunghezza a parità di copertura osservata.}
+La presenza di un token fuori vocabolario potrebbe spiegare parte del divario tra frasi corte e lunghe. Incrociando i due indicatori otteniamo quattro gruppi disgiunti. Qui e nella successiva analisi di familiarità i risultati sono esplorativi, calcolati sui file di predizione dopo l'addestramento.
+\begin{center}
+\captionof{table}{chrF per lunghezza italiana e disponibilità di un ID lessicale distinto per tutti i token sorgente.}
+\small
+\begin{tabular}{llrrrr}
+\toprule Token IT & Lessico IT & $n$ & Standard & Teste larghe & GRU \\ \midrule
+$<8$ & Tutto noto & 1.393 & 66,02 & 67,96 & 32,53 \\
+$<8$ & Almeno un \unk & 373 & 34,67 & 36,11 & 24,50 \\
+8--12 & Tutto noto & 455 & 61,20 & 62,54 & 30,30 \\
+8--12 & Almeno un \unk & 122 & 37,81 & 39,51 & 20,14 \\
+\bottomrule
+\end{tabular}
+\end{center}
+Con lessico tutto noto il chrF dello standard scende da 66,02 a 61,20 passando alle frasi lunghe. Con almeno un \unk\ sale invece da 34,67 a 37,81. Anche la variante mostra questa inversione. Nel gruppo più lungo, le parole note che circondano l'incognita possono ancora fornire materiale condiviso con il riferimento. È un'ipotesi compatibile con i dati aggregati.
+
+\paragraph{Familiarità della traduzione inglese.}
+Lo standard traduce esattamente 136 delle 299 sorgenti il cui inglese è già apparso nel training (45,48\%), contro 398 su 2.044 per i riferimenti nuovi (19,47\%). I corrispondenti chrF sono 74,95 e 55,79. Questa suddivisione riguarda la familiarità della stringa inglese. Frequenza delle costruzioni e difficoltà delle frasi possono contribuire alla differenza.
+\newpage
+\section{Otto traduzioni a confronto}
+Gli esempi sono selezionati per illustrare successi, errori e differenze fra architetture. La tabella riporta le generazioni integrali in minuscolo come valutate. Per ogni sorgente viene mostrato un riferimento del test. L'EM è calcolato sull'intero insieme dei riferimenti. Le frasi di Tatoeba sono di Guybrush88 (IT), CK e ddnktr (EN), distribuite con licenza CC BY 2.0 FR.
+\begin{center}
+\captionof{table}{Per ogni coppia, la seconda riga riporta in ordine l'uscita standard, quella a teste larghe e quella ricorrente.}
+\small
+\begin{tabularx}{\linewidth}{@{}YYY@{}}
+\toprule Standard & Teste larghe & GRU \\ \midrule
+\multicolumn{3}{@{}p{\linewidth}@{}}{\textbf{tom non comprerà del pane.} \quad \textit{tom won't buy bread.}} \\
+tom doesn't buy bread. & tom won't buy bread. & tom doesn't have any time. \\
+\addlinespace[4pt]
+\multicolumn{3}{@{}p{\linewidth}@{}}{\textbf{questo è il computer di tom.} \quad \textit{this is tom's computer.}} \\
+this is tom's computer. & this is tom's computer. & this is tom's car. \\
+\addlinespace[4pt]
+\multicolumn{3}{@{}p{\linewidth}@{}}{\textbf{tom non conosce nessuno là.} \quad \textit{tom doesn't know anyone there.}} \\
+tom doesn't know anyone there. & tom doesn't know anyone there. & tom doesn't know how to eat. \\
+\addlinespace[4pt]
+\multicolumn{3}{@{}p{\linewidth}@{}}{\textbf{bevi birra o vino?} \quad \textit{do you drink beer or wine?}} \\
+do you drink beer or wine? & do you drink wine or wine? & do you have any bug spray? \\
+\addlinespace[4pt]
+\multicolumn{3}{@{}p{\linewidth}@{}}{\textbf{tom si fida di lui.} \quad \textit{tom trusts him.}} \\
+tom trust him. & tom trust him. & tom tried to kill himself. \\
+\addlinespace[4pt]
+\multicolumn{3}{@{}p{\linewidth}@{}}{\textbf{tom pensava che mary fosse single.} \quad \textit{tom thought that mary was single.}} \\
+tom thought mary was single. & tom thought mary was single. & tom thought mary was ugly. \\
+\addlinespace[4pt]
+\multicolumn{3}{@{}p{\linewidth}@{}}{\textbf{a me non piace l'aglio.} \quad \textit{i don't like garlic.}} \\
+i don't like punk rock. & i don't like to meet you. & i don't like to fail. \\
+\addlinespace[4pt]
+\multicolumn{3}{@{}p{\linewidth}@{}}{\textbf{a che gioco stai giocando?} \quad \textit{what game are you playing?}} \\
+what are you playing playing? & what are you playing in the game? & what do you like to see? \\
+\bottomrule
+\end{tabularx}
+\end{center}
+Il modello rende il possessivo italiano con il genitivo inglese in \dato{tom's computer} e la negazione con \dato{doesn't know anyone}. Nell'esempio su Mary omette \dato{that}, facoltativo in inglese. La traduzione conserva il significato ma perde l'EM. In \dato{tom trust him} manca invece l'accordo di terza persona. Il vocabolario inglese contiene \dato{trust} ma esclude \dato{trusts}. Per spiegare questa omissione occorre quindi esaminare anche il lessico di uscita.
+Nel caso dell'aglio, \dato{l'aglio} è una sola unità assente dal lessico italiano, mentre \dato{garlic} è disponibile in uscita. Il decoder produce una negazione grammaticalmente plausibile ma cambia l'oggetto in \dato{punk rock}. Sono due meccanismi di errore distinti: nel caso precedente mancava la forma inglese richiesta, qui il modello ha perso l'identità lessicale italiana prima dell'encoder. Le teste larghe recuperano il futuro di \dato{comprerà}, ma traducendo \dato{birra o vino} ripetono \dato{wine}. Il risultato aggregato lascia spazio a entrambi i tipi di scambio.
+\newpage
+\section{Dal primo scarto alla propagazione}
+Con teacher forcing ogni argmax locale è condizionato dal prefisso del riferimento. Dopo una scelta greedy diversa dal riferimento, la distribuzione successiva è valutata su un prefisso diverso. Per individuare il primo scarto abbiamo confrontato la sequenza emessa, incluso \eos, con tutti i riferimenti e conservato il prefisso comune più lungo. Una divergenza lessicale può corrispondere sia a un errore sia a una traduzione alternativa.
+\begin{center}
+\captionof{table}{Sorgenti per posizione del primo scarto. Ogni colonna somma a 2.343. L'ultima categoria comprende la decisione di fine frase.}
+\begin{tabular}{lrrr}
+\toprule Primo scarto & Standard & Teste larghe & GRU \\ \midrule
+Passo 1 & 506 & 512 & 658 \\
+Passo 2 & 412 & 401 & 714 \\
+Passo 3 & 358 & 340 & 467 \\
+Dal passo 4 & 533 & 518 & 448 \\
+Identica fino a EOS & 534 & 572 & 56 \\
+\bottomrule
+\end{tabular}
+\end{center}
+Per \dato{a che gioco stai giocando?} il primo token è \dato{what}. Al passo 2 il modello sceglie \dato{are} al posto di \dato{game}. Al passo 4, con il prefisso vero \dato{what game are}, l'argmax è il corretto \dato{you}. Dopo il proprio prefisso \dato{what are you} emette invece \dato{playing}, poi lo ripete. Il primo errore modifica una decisione successiva osservabile.
+\begin{center}
+\captionof{table}{Traccia del Transformer standard sul caso discusso. A ogni passo si confrontano l'etichetta, l'argmax dopo il prefisso vero e il token effettivamente generato. Il trattino indica una sequenza già terminata.}
+\small
+\begin{tabular}{rlll}
+\toprule Passo & Etichetta & Argmax con prefisso vero & Generazione libera \\ \midrule
+1 & what & what & what \\
+2 & game & are & are \\
+3 & are & is & you \\
+4 & you & you & playing \\
+5 & playing & playing & playing \\
+6 & ? & ? & ? \\
+7 & \textless{}eos\textgreater{} & \textless{}eos\textgreater{} & \textless{}eos\textgreater{} \\
+\bottomrule
+\end{tabular}
+\end{center}
+Sulla stessa sorgente la variante a teste larghe genera \dato{what are you playing in the game?}. Al terzo passo, dopo \dato{what game}, prevederebbe correttamente \dato{are}. La GRU apre con \dato{what do} e conclude con \dato{you like to see?}. Il prefisso vero \dato{what game are} le fa comunque prevedere \dato{you}. Per tutti e tre i modelli il cammino libero cambia dopo la prima scelta difforme.
+
+Il divario tra accuratezza per token ed EM per sorgente ha due componenti. Una frase richiede più decisioni corrette, inclusa la chiusura. Inoltre la generazione può allontanarsi dai prefissi osservati in training. La probabilità di una frase esatta dipende dalla sua lunghezza e dalle dipendenze fra le scelte. L'accuratezza media, da sola, perde entrambe queste informazioni.
+\newpage
+\section{Cross-attention e perturbazione controllata}
+Alla domanda \dato{ti piace il tè o il caffè?} il Transformer risponde con la traduzione esatta \dato{do you like tea or coffee?}. Sostituendo \dato{tè} con \dato{caffè}, genera \dato{do you like coffee or coffee?}. La ripetizione rende insolita la domanda modificata, ma consente di vedere se entrambe le posizioni vengono tradotte. Il notebook sceglie una sorgente di test tradotta esattamente dallo standard e senza \unk. Cerca in ordine prestabilito una sostituzione di un singolo token italiano con un altro presente nel lessico. Il checkpoint, il decoding e l'indicizzazione delle teste restano gli stessi.
+\begin{center}
+\begin{tabular}{@{}c@{\hspace{5mm}}c@{}}
+\begin{tikzpicture}[x=0.5278cm,y=0.415cm,font=\scriptsize]
+\numeriMappatrue
+\rigaAttenzione{0}{do}{0.139564,0.273643,0.060286,0.010178,0.006415,0.013159,0.001816,0.475748,0.019190}
+\rigaAttenzione{1}{you}{0.791596,0.007365,0.044027,0.007090,0.007407,0.015433,0.002801,0.116956,0.007324}
+\rigaAttenzione{2}{like}{0.000801,0.981389,0.001642,0.004897,0.000075,0.000079,0.000217,0.010822,0.000078}
+\rigaAttenzione{3}{tea}{0.052872,0.020500,0.086693,0.652332,0.107254,0.016436,0.050531,0.007006,0.006377}
+\rigaAttenzione{4}{or}{0.112136,0.001748,0.027525,0.084396,0.731733,0.018242,0.007030,0.003948,0.013242}
+\rigaAttenzione{5}{coffee}{0.009886,0.006084,0.146432,0.075936,0.310241,0.296015,0.141949,0.001723,0.011735}
+\rigaAttenzione{6}{?}{0.034910,0.016582,0.029761,0.034222,0.294754,0.186092,0.154304,0.093451,0.155922}
+\rigaAttenzione{7}{EOS}{0.008311,0.085632,0.035104,0.007486,0.017081,0.121539,0.077435,0.010484,0.636928}
+\node[rotate=40,anchor=north east,inner sep=1pt] at (0.55,-8.08) {ti};
+\node[rotate=40,anchor=north east,inner sep=1pt] at (1.55,-8.08) {piace};
+\node[rotate=40,anchor=north east,inner sep=1pt] at (2.55,-8.08) {il};
+\node[rotate=40,anchor=north east,inner sep=1pt] at (3.55,-8.08) {tè};
+\node[rotate=40,anchor=north east,inner sep=1pt] at (4.55,-8.08) {o};
+\node[rotate=40,anchor=north east,inner sep=1pt] at (5.55,-8.08) {il};
+\node[rotate=40,anchor=north east,inner sep=1pt] at (6.55,-8.08) {caffè};
+\node[rotate=40,anchor=north east,inner sep=1pt] at (7.55,-8.08) {?};
+\node[rotate=40,anchor=north east,inner sep=1pt] at (8.55,-8.08) {EOS};
+\node[above] at (4.5,0) {Originale, testa 1};
+\end{tikzpicture} & \begin{tikzpicture}[x=0.5278cm,y=0.415cm,font=\scriptsize]
+\numeriMappatrue
+\rigaAttenzione{0}{do}{0.014622,0.960721,0.010923,0.001128,0.004648,0.001388,0.000089,0.002019,0.004461}
+\rigaAttenzione{1}{you}{0.652132,0.146211,0.108205,0.045655,0.004968,0.018614,0.006892,0.002791,0.014533}
+\rigaAttenzione{2}{like}{0.005970,0.970907,0.005468,0.014332,0.000422,0.000442,0.000574,0.000624,0.001260}
+\rigaAttenzione{3}{tea}{0.003204,0.002281,0.002160,0.963792,0.000807,0.000316,0.027249,0.000083,0.000108}
+\rigaAttenzione{4}{or}{0.003885,0.000632,0.017176,0.037285,0.878718,0.017840,0.005710,0.036267,0.002487}
+\rigaAttenzione{5}{coffee}{0.004304,0.001890,0.003832,0.017507,0.060295,0.032643,0.775186,0.068885,0.035460}
+\rigaAttenzione{6}{?}{0.000381,0.000174,0.002704,0.000171,0.170857,0.042116,0.005266,0.738514,0.039818}
+\rigaAttenzione{7}{EOS}{0.027117,0.025801,0.020112,0.003376,0.082757,0.111271,0.095522,0.175739,0.458305}
+\node[rotate=40,anchor=north east,inner sep=1pt] at (0.55,-8.08) {ti};
+\node[rotate=40,anchor=north east,inner sep=1pt] at (1.55,-8.08) {piace};
+\node[rotate=40,anchor=north east,inner sep=1pt] at (2.55,-8.08) {il};
+\node[rotate=40,anchor=north east,inner sep=1pt] at (3.55,-8.08) {tè};
+\node[rotate=40,anchor=north east,inner sep=1pt] at (4.55,-8.08) {o};
+\node[rotate=40,anchor=north east,inner sep=1pt] at (5.55,-8.08) {il};
+\node[rotate=40,anchor=north east,inner sep=1pt] at (6.55,-8.08) {caffè};
+\node[rotate=40,anchor=north east,inner sep=1pt] at (7.55,-8.08) {?};
+\node[rotate=40,anchor=north east,inner sep=1pt] at (8.55,-8.08) {EOS};
+\node[above] at (4.5,0) {Originale, testa 2};
+\end{tikzpicture} \\[2pt]
+\begin{tikzpicture}[x=0.5278cm,y=0.415cm,font=\scriptsize]
+\numeriMappatrue
+\rigaAttenzione{0}{do}{0.158108,0.253118,0.065922,0.008748,0.009397,0.016197,0.002072,0.466878,0.019560}
+\rigaAttenzione{1}{you}{0.824003,0.005815,0.039522,0.004589,0.007934,0.013970,0.002300,0.095705,0.006160}
+\rigaAttenzione{2}{like}{0.000937,0.977241,0.002220,0.008344,0.000197,0.000133,0.000349,0.010497,0.000080}
+\rigaAttenzione{3}{coffee}{0.020847,0.005990,0.051674,0.670303,0.179610,0.012505,0.054845,0.001589,0.002637}
+\rigaAttenzione{4}{or}{0.059953,0.018028,0.049152,0.047072,0.674970,0.053881,0.029625,0.016262,0.051057}
+\rigaAttenzione{5}{coffee}{0.007324,0.005602,0.131030,0.088035,0.266736,0.322019,0.161891,0.001752,0.015612}
+\rigaAttenzione{6}{?}{0.032402,0.022599,0.028930,0.014975,0.140812,0.184339,0.173851,0.146332,0.255760}
+\rigaAttenzione{7}{EOS}{0.006214,0.082350,0.026371,0.010974,0.009762,0.093421,0.060557,0.011550,0.698801}
+\node[rotate=40,anchor=north east,inner sep=1pt] at (0.55,-8.08) {ti};
+\node[rotate=40,anchor=north east,inner sep=1pt] at (1.55,-8.08) {piace};
+\node[rotate=40,anchor=north east,inner sep=1pt] at (2.55,-8.08) {il};
+\node[rotate=40,anchor=north east,inner sep=1pt] at (3.55,-8.08) {caffè};
+\node[rotate=40,anchor=north east,inner sep=1pt] at (4.55,-8.08) {o};
+\node[rotate=40,anchor=north east,inner sep=1pt] at (5.55,-8.08) {il};
+\node[rotate=40,anchor=north east,inner sep=1pt] at (6.55,-8.08) {caffè};
+\node[rotate=40,anchor=north east,inner sep=1pt] at (7.55,-8.08) {?};
+\node[rotate=40,anchor=north east,inner sep=1pt] at (8.55,-8.08) {EOS};
+\node[above] at (4.5,0) {Modificata, testa 1};
+\end{tikzpicture} & \begin{tikzpicture}[x=0.5278cm,y=0.415cm,font=\scriptsize]
+\numeriMappatrue
+\rigaAttenzione{0}{do}{0.018196,0.950594,0.013319,0.000590,0.007751,0.002155,0.000116,0.002626,0.004654}
+\rigaAttenzione{1}{you}{0.696162,0.123908,0.114943,0.016793,0.005257,0.022031,0.006459,0.002384,0.012062}
+\rigaAttenzione{2}{like}{0.008221,0.972770,0.007912,0.006206,0.000881,0.000879,0.000923,0.000726,0.001481}
+\rigaAttenzione{3}{coffee}{0.005864,0.001614,0.003655,0.861463,0.004329,0.001011,0.121662,0.000188,0.000215}
+\rigaAttenzione{4}{or}{0.002187,0.001596,0.018597,0.005279,0.706506,0.040840,0.008368,0.204347,0.012280}
+\rigaAttenzione{5}{coffee}{0.005673,0.001853,0.003223,0.053194,0.033246,0.032348,0.702698,0.099546,0.068218}
+\rigaAttenzione{6}{?}{0.000438,0.000220,0.001936,0.000123,0.064261,0.030144,0.004485,0.827266,0.071128}
+\rigaAttenzione{7}{EOS}{0.022180,0.024500,0.014609,0.010476,0.040361,0.074999,0.063365,0.200006,0.549504}
+\node[rotate=40,anchor=north east,inner sep=1pt] at (0.55,-8.08) {ti};
+\node[rotate=40,anchor=north east,inner sep=1pt] at (1.55,-8.08) {piace};
+\node[rotate=40,anchor=north east,inner sep=1pt] at (2.55,-8.08) {il};
+\node[rotate=40,anchor=north east,inner sep=1pt] at (3.55,-8.08) {caffè};
+\node[rotate=40,anchor=north east,inner sep=1pt] at (4.55,-8.08) {o};
+\node[rotate=40,anchor=north east,inner sep=1pt] at (5.55,-8.08) {il};
+\node[rotate=40,anchor=north east,inner sep=1pt] at (6.55,-8.08) {caffè};
+\node[rotate=40,anchor=north east,inner sep=1pt] at (7.55,-8.08) {?};
+\node[rotate=40,anchor=north east,inner sep=1pt] at (8.55,-8.08) {EOS};
+\node[above] at (4.5,0) {Modificata, testa 2};
+\end{tikzpicture}
+\end{tabular}
+\captionof{figure}{Due teste del secondo strato del decoder prima e dopo la sostituzione. Le colonne comprendono la punteggiatura e la fine della sorgente. Ogni riga corrisponde al passo che ha emesso il token inglese indicato. Intensità maggiore indica peso maggiore.}
+\end{center}
+Per il primo token \dato{do}, la testa 1 assegna il massimo al punto interrogativo (0,48), la testa 2 a \dato{piace} (0,96). Al quarto passo, dopo lo stesso prefisso \dato{do you like}, il peso sulla parola sostituita passa da 0,65 a 0,67 nella testa 1 e da 0,96 a 0,86 nella testa 2. Il token cambia anche se nella seconda testa il peso diminuisce. Il contesto dipende anche dai valori letti.
+Al sesto passo dell'originale, entrambe le teste contribuiscono a emettere \dato{coffee}, ma la prima concentra il massimo su \dato{o} (0,31) e la seconda sul nome \dato{caffè} (0,78). Un'etichetta come «testa dei nomi» sarebbe quindi troppo generale. Inoltre, dopo il quarto passo i prefissi inglesi delle due frasi differiscono. È possibile confrontare le mappe come tracce di generazione, mentre al primo scarto il prefisso inglese è ancora controllato. La perturbazione documenta una risposta dell'intero modello a un cambiamento dell'input. I valori sono contestualizzati dall'encoder, le uscite vengono proiettate e sommate al ramo residuo. Senza un intervento sulla testa e una misura dei logits manca una stima del suo contributo causale individuale.
+\newpage
+\section{Conclusioni, limiti e riproducibilità}
+Con la sorgente accessibile per posizione, entrambi i Transformer traducono meglio della GRU su questo test. La variante più larga ha il punteggio maggiore, ma il guadagno rispetto allo standard è più piccolo del divario tra architetture. La GRU ha 1.791.156 parametri, poco più della variante a teste larghe. Una parte consistente finanzia la proiezione da 128 componenti al vocabolario inglese. Il luogo in cui i parametri vengono usati è rilevante quanto il loro numero. L'esperimento modifica insieme rappresentazione, profondità e percorso dell'informazione sorgente. Isolare la cross-attention richiederebbe un ulteriore confronto controllato, per esempio una GRU con accesso per posizione a parità di capacità e budget.
+
+Le sorgenti sono brevi, spesso colloquiali, e provengono da una sola raccolta. Le firme eliminano la contaminazione diretta identificabile con la normalizzazione scelta, ma forme ricorrenti e parafrasi possono attraversare le partizioni. L'EM dipende da quanti riferimenti sono disponibili; chrF premia anche somiglianze di superficie. La decodifica greedy prova una sola continuazione per prefisso. I risultati riguardano il seed 37 e questi criteri di selezione.
+
+\paragraph{Riprodurre l'esecuzione.}
+Nella directory del progetto, con \texttt{ita-eng/ita.txt} oppure l'archivio locale e un kernel Python, aprire il notebook sorgente e usare il comando Jupyter di riavvio ed esecuzione di tutte le celle. Si seleziona la modalità completa e si lascia disattivata l'opzione \texttt{PROFILO\_REPORT}. L'ambiente usa \texttt{HW3\_DEVICE=cpu} con sei thread di calcolo. Per un nuovo addestramento sugli stessi dati impostare \texttt{RIPRENDI = False}. Il run qui descritto ha iniziato con la directory dei risultati vuota. La diagnosi facoltativa di memorizzazione era disattivata.
+
+Il kernel ha usato Python 3.13.9, PyTorch 2.15.0, NumPy 2.3.5, pandas 2.3.3, Matplotlib 3.10.6 e SacreBLEU 2.6.0. In \path{risultati_traduzione/completo/8715a57a966c/} si trovano configurazione, manifest, vocabolari, storico per epoca, checkpoint, metriche, predizioni e array di attenzione. La firma deriva dal manifest e dai parametri. Le note storiche del notebook sulle 12.000 coppie si riferiscono a un'altra configurazione.
+
+\paragraph{Assistenza AI e responsabilità delle verifiche.}
+Il notebook documenta l'assistenza di Codex nella scrittura del codice e dei testi. Per questa relazione Codex ha eseguito le celle, ricontato dal corpus i filtri e confrontato le righe con il manifest. Ha controllato la separazione delle firme, ricostruito i vocabolari dal training, ricalcolato EM e chrF dalle predizioni, verificato epoche e conteggi dei parametri dai checkpoint e ripetuto l'inferenza di entrambi i Transformer in processi distinti. Il bootstrap e gli incroci tra gruppi sono analisi aggiuntive per la relazione. Non sono state comunicate verifiche svolte personalmente dallo studente.
+
+\paragraph{Materiali.}
+Consegna del corso, \textit{A Minimal Translation Transformer} (Homework 3, capp.~8--9). Materiale teorico del corso, \textit{Lecture Attention, Chapter 9} e \textit{The Completion Agent}, sezioni 8.14, 9.8--9.9 e 9.15--9.17. Corpus italiano--inglese e attribuzioni individuali in \path{split.csv}. Distribuzione ManyThings, \url{https://www.manythings.org/anki/}. Fonte Tatoeba, \url{https://tatoeba.org/}.
+\end{document}

@@ -1,0 +1,32 @@
+{
+  "originale": "ti piace il tè o il caffè?",
+  "modificata": "ti piace il caffè o il caffè?",
+  "output_originale": "do you like tea or coffee?",
+  "output_modificato": "do you like coffee or coffee?",
+  "passo_BOS": [
+    {
+      "testa": 1,
+      "posizione italiana": 4,
+      "peso originale al passo BOS": 0.01017830241471529,
+      "peso modificato al passo BOS": 0.008748193271458149
+    },
+    {
+      "testa": 2,
+      "posizione italiana": 4,
+      "peso originale al passo BOS": 0.0011277614394202828,
+      "peso modificato al passo BOS": 0.0005900078685954213
+    },
+    {
+      "testa": 3,
+      "posizione italiana": 4,
+      "peso originale al passo BOS": 0.0020050196908414364,
+      "peso modificato al passo BOS": 0.0005076491506770253
+    },
+    {
+      "testa": 4,
+      "posizione italiana": 4,
+      "peso originale al passo BOS": 0.0010433436837047338,
+      "peso modificato al passo BOS": 0.0002211101382272318
+    }
+  ]
+}

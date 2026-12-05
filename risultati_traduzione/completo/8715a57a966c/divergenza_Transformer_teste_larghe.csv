@@ -1,0 +1,10 @@
+passo,primo_scarto,prefisso_vero,atteso,argmax_TF,prefisso_libero,emesso
+1,,<bos>,what,what,<bos>,what
+2,←,<bos> what,game,are,<bos> what,are
+3,,<bos> what game,are,are,<bos> what are,you
+4,,<bos> what game are,you,you,<bos> what are you,playing
+5,,<bos> what game are you,playing,playing,<bos> what are you playing,in
+6,,<bos> what game are you playing,?,?,<bos> what are you playing in,the
+7,,<bos> what game are you playing ?,<eos>,<eos>,<bos> what are you playing in the,game
+8,,—,—,—,<bos> what are you playing in the game,?
+9,,—,—,—,<bos> what are you playing in the game ?,<eos>

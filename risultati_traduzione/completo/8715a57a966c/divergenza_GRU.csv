@@ -1,0 +1,9 @@
+passo,primo_scarto,prefisso_vero,atteso,argmax_TF,prefisso_libero,emesso
+1,,<bos>,what,what,<bos>,what
+2,←,<bos> what,game,do,<bos> what,do
+3,,<bos> what game,are,do,<bos> what do,you
+4,,<bos> what game are,you,you,<bos> what do you,like
+5,,<bos> what game are you,playing,referring,<bos> what do you like,to
+6,,<bos> what game are you playing,?,?,<bos> what do you like to,see
+7,,<bos> what game are you playing ?,<eos>,<eos>,<bos> what do you like to see,?
+8,,—,—,—,<bos> what do you like to see ?,<eos>

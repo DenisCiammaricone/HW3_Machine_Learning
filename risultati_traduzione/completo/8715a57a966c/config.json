@@ -1,0 +1,37 @@
+{
+  "corpus": "ita-eng/ita.txt",
+  "output": "risultati_traduzione",
+  "seed": 37,
+  "pairs": 25000,
+  "max_tokens": 12,
+  "fractions": [
+    0.8,
+    0.1,
+    0.1
+  ],
+  "min_freq": 1,
+  "vocab_limit": 80000,
+  "dim": 64,
+  "heads": 4,
+  "layers": 2,
+  "ffn": 192,
+  "gru_hidden": 128,
+  "dropout": 0.1,
+  "batch": 128,
+  "lr": 0.0015,
+  "epochs": 150,
+  "patience": 10,
+  "clip": 1.0,
+  "threads_cpu": 6,
+  "device": "auto",
+  "modalita": "completo",
+  "versioni": {
+    "torch": "2.15.0",
+    "numpy": "2.3.5",
+    "pandas": "2.3.3",
+    "matplotlib": "3.10.6",
+    "sacrebleu": "2.6.0"
+  },
+  "dispositivo": "cpu",
+  "firma": "8715a57a966cd1ec6b7b1cf4a8128c54f7ef7a1490c05b3da83d6d4009361950"
+}

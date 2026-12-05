@@ -1,0 +1,534 @@
+Agisci come un docente di Machine Learning e un ingegnere esperto di PyTorch.
+
+Devi produrre un notebook Jupyter completo per un homework sulla traduzione automatica italiano → inglese tramite un piccolo Transformer encoder–decoder addestrato da zero, confrontato con una baseline GRU encoder–decoder.
+
+Il notebook deve essere ricco di celle Markdown e commenti nel codice: deve permettere a uno studente di comprendere, eseguire, spiegare e modificare l’intera soluzione durante una discussione orale.
+
+Non limitarti a proporre una struttura: implementa effettivamente tutte le parti richieste.
+
+1. OUTPUT ATTESO E VINCOLI GENERALI
+
+Produci un file chiamato:
+
+    homework3_translation_transformer.ipynb
+
+Se il tuo ambiente permette di creare file, genera direttamente un notebook valido. Se non puoi allegare file, fornisci uno script Python completo che generi il notebook mediante nbformat. Evita di restituire soltanto frammenti di codice scollegati.
+
+Il notebook deve:
+- Essere eseguibile dall’inizio alla fine in un ambiente nuovo.
+- Usare percorsi relativi e una configurazione centralizzata.
+- Includere istruzioni per dipendenze e caricamento dei dati.
+- Fissare i random seed.
+- Implementare training, validazione, generazione, valutazione e analisi.
+- Salvare checkpoint e risultati in directory create automaticamente.
+- Usare esclusivamente modelli inizializzati da zero.
+- Non usare modelli di traduzione, embedding o tokenizer preaddestrati.
+- Non contenere TODO, funzioni vuote, pseudocodice o risultati inventati.
+
+Se sono disponibili Homework_3_Translation_Transformer.pdf, Lecture_Attention_Chapter9.pdf, CompletionAgent_1.0.pdf leggili e usali come riferimento primario. I requisiti essenziali sono comunque riportati in questo prompt.
+
+Non è necessario generare la relazione PDF finale: prepara però nel notebook risultati, figure e una traccia conclusiva utili per scriverla.
+
+2. STILE DIDATTICO: REQUISITO PRIORITARIO
+
+Alterna regolarmente celle Markdown e celle di codice.
+
+Prima di ogni componente importante, inserisci una spiegazione che chiarisca:
+- Quale problema risolve.
+- Quali input riceve.
+- Quali output produce.
+- Come si collega ai passaggi precedenti.
+- Quali errori comuni bisogna evitare.
+
+Nel codice:
+- Usa nomi descrittivi.
+- Inserisci docstring nelle funzioni e nelle classi principali.
+- Commenta le operazioni non ovvie, soprattutto attenzione, maschere, shift dei target, padding e generazione.
+- Indica le dimensioni dei tensori nei passaggi importanti.
+- Spiega il motivo delle scelte, senza limitarti a tradurre ogni istruzione in italiano.
+- Evita celle enormi che implementano molte componenti diverse.
+- Mantieni commenti e spiegazioni in italiano.
+
+Usa una notazione coerente:
+- B: batch size.
+- S: lunghezza sorgente.
+- T: lunghezza target.
+- D: dimensione delle rappresentazioni.
+- H: numero di teste.
+- Dh = D / H: dimensione di una testa.
+- V_src e V_tgt: dimensioni dei vocabolari.
+
+Aggiungi piccoli esempi concreti per spiegare tokenizzazione, batching, teacher forcing, maschera causale e decoding.
+
+Distingui sempre:
+- Requisiti della consegna.
+- Scelte implementative adottate.
+- Risultati realmente osservati.
+- Ipotesi interpretative da verificare.
+
+3. OBIETTIVO SCIENTIFICO
+
+Spiega che vogliamo studiare se un piccolo Transformer encoder–decoder riesce a generare una frase inglese accedendo dinamicamente alla frase italiana.
+
+Introduci la fattorizzazione autoregressiva:
+
+    p(y_1:T | s_1:S) = ∏_t p(y_t | y_<t, s_1:S)
+
+Spiega in termini semplici:
+- Encoder.
+- Decoder.
+- Self-attention.
+- Causal self-attention.
+- Cross-attention.
+- Teacher forcing.
+- Generazione autoregressiva.
+
+Inserisci un piccolo diagramma testuale del flusso dei dati.
+
+4. AMBIENTE E CONFIGURAZIONE
+
+Usa PyTorch, NumPy, pandas, matplotlib/seaborn e SacreBLEU per chrF, oppure dipendenze equivalenti motivate.
+
+Includi una cella di installazione delle sole dipendenze necessarie e una cella che riporti le versioni effettivamente utilizzate.
+
+Seleziona automaticamente un dispositivo disponibile, prevedendo CPU, CUDA e, se compatibile, MPS. Mantieni il codice utilizzabile anche su CPU.
+
+Fissa i seed di Python, NumPy e PyTorch. Spiega i limiti della riproducibilità fra hardware differenti.
+
+Centralizza le impostazioni in una dataclass o struttura equivalente.
+
+Configurazione iniziale suggerita:
+- Circa 15.000 coppie, selezionate per gruppi di sorgenti.
+- Lunghezza massima: circa 15 token lessicali per entrambe le lingue.
+- Split indicativo: 80% train, 10% validation, 10% test.
+- Transformer: D=128, 2 encoder layer, 2 decoder layer, 4 teste.
+- FFN: dimensione interna 256 o 512.
+- Dropout: 0.1.
+- Batch size: 64, configurabile.
+- Adam o AdamW.
+- Learning rate iniziale motivato.
+- Limite di epoche ed early stopping configurabili.
+- Gradient clipping.
+- Greedy decoding.
+
+Questi valori sono un punto di partenza, non requisiti rigidi.
+
+Prevedi una modalità “smoke test” con pochi dati e pochi aggiornamenti, separata dall’esperimento completo. Indica chiaramente che i suoi risultati non costituiscono la valutazione finale.
+
+5. CARICAMENTO, PULIZIA E SPLIT DEL DATASET
+
+Il dataset atteso è:
+
+    ita-eng/ita.txt
+
+Ogni riga contiene:
+
+    inglese TAB italiano TAB attribuzione
+
+La direzione richiesta è italiano → inglese:
+- Sorgente: seconda colonna.
+- Target: prima colonna.
+- Attribuzione: non inserirla nel testo passato al modello.
+
+Mostra alcune coppie dopo il caricamento per verificare la direzione.
+
+Se il file manca, fornisci un messaggio chiaro con le istruzioni per ottenere il corpus italiano–inglese ManyThings/Tatoeba e collocarlo nel percorso previsto. Puoi supportare anche l’estrazione da ita-eng.zip, se presente.
+
+Documenta provenienza e attribuzione del corpus.
+
+Definisci una normalizzazione semplice e coerente:
+- Normalizzazione Unicode.
+- Gestione degli spazi.
+- Scelta esplicita sulle maiuscole.
+- Gestione di punteggiatura e apostrofi.
+
+Rimuovi righe vuote e duplicati esatti della coppia normalizzata.
+Filtra per lunghezza su entrambe le lingue.
+Non selezionare semplicemente le prime righe del file.
+
+Raggruppa le coppie per sorgente italiana normalizzata:
+- Tutte le traduzioni della stessa sorgente devono appartenere allo stesso split.
+- Seleziona il sottoinsieme mantenendo integri questi gruppi.
+- Accetta piccole differenze rispetto alla dimensione e alle proporzioni desiderate.
+- Verifica con assert che le sorgenti non si sovrappongano fra gli split.
+
+Implementa anche un controllo ragionevole dei quasi duplicati, evitando confronti quadratici sull’intero corpus:
+- Definisci cosa consideri “quasi duplicato”.
+- Gestisci almeno varianti di maiuscole, spazi e punteggiatura.
+- Mostra esempi e limiti del controllo.
+- Documenta la politica adottata senza confondere normali frasi simili con duplicati certi.
+
+Mostra:
+- Numero di coppie e sorgenti distinte per split.
+- Lunghezze medie e massime.
+- Distribuzione delle lunghezze.
+- Quantità di duplicati eliminati.
+- Risultato dei controlli di contaminazione fra split.
+
+6. TOKENIZZAZIONE, VOCABOLARI E BATCH
+
+Preferisci una tokenizzazione word-level semplice, spiegata e coerente fra i modelli.
+
+Costruisci i vocabolari usando esclusivamente il training set.
+
+Usa vocabolari separati per italiano e inglese, con:
+- <pad>
+- <unk>
+- <bos>
+- <eos>
+
+Rendi configurabili frequenza minima e limite del vocabolario.
+
+Mostra un esempio completo:
+
+    testo → token → identificativi → ricostruzione del testo
+
+Calcola il tasso di <unk> per lingua e split, escludendo padding e token speciali dal denominatore.
+
+Implementa Dataset, DataLoader e collate_fn.
+
+Per una sequenza target:
+
+    <bos> the cat sleeps <eos>
+
+costruisci:
+
+    decoder_input = <bos> the cat sleeps
+    labels        = the cat sleeps <eos>
+
+Mostra esplicitamente questo allineamento e spiega che il target è sfalsato di una posizione.
+
+Documenta le forme:
+- src_ids: [B, S]
+- decoder_input: [B, T]
+- labels: [B, T]
+
+7. TRANSFORMER: IMPLEMENTAZIONE TRASPARENTE
+
+Implementa un Transformer encoder–decoder leggibile e ispezionabile.
+
+Per rendere evidenti Q, K, V e l’estrazione dei pesi, preferisci una classe MultiHeadAttention esplicita costruita con proiezioni lineari e operazioni tensoriali. Non delegare l’intera architettura a una scatola nera.
+
+Implementa e spiega:
+- Embedding sorgente e target.
+- Positional encoding sinusoidale oppure appreso, motivando la scelta.
+- Proiezioni W_Q, W_K, W_V e W_O.
+- Suddivisione in teste.
+- Scaled dot-product attention.
+- Concatenazione delle teste.
+- Connessioni residuali.
+- Layer normalization.
+- Feed-forward network.
+- Dropout.
+- Proiezione finale sul vocabolario inglese.
+
+Introduci la formula:
+
+    Attention(Q,K,V) = softmax(QK^T / sqrt(Dh) + mask) V
+
+Spiega la provenienza di Q, K e V:
+- Encoder self-attention: tutti dalla sorgente.
+- Decoder self-attention: tutti dal target, con maschera causale.
+- Cross-attention: Q dal decoder, K e V dall’encoder.
+
+Scegli una convenzione pre-norm oppure post-norm e applicala coerentemente.
+
+Implementa correttamente:
+- Source padding mask.
+- Target padding mask.
+- Causal mask.
+- Source padding mask nella cross-attention.
+
+Documenta la semantica delle maschere: per esempio, True significa “posizione vietata”.
+Spiega broadcasting e dimensioni delle maschere.
+Evita righe di attenzione interamente mascherate che provochino NaN.
+
+Usa cross-entropy sui logits, senza applicare prima softmax, e ignora <pad> nella loss.
+
+Permetti di restituire i pesi di cross-attention distinti per layer e testa, con forma documentata, per esempio:
+
+    [B, H, T, S]
+
+Non mediare le teste quando servono per l’analisi.
+
+8. BASELINE GRU
+
+Implementa una piccola GRU encoder–decoder addestrata da zero.
+
+Per un confronto concettualmente semplice, usa una baseline senza attenzione:
+- Embedding italiano.
+- GRU encoder.
+- Stato finale dell’encoder usato per inizializzare il decoder.
+- Embedding inglese.
+- GRU decoder.
+- Proiezione sul vocabolario inglese.
+
+Se le dimensioni non coincidono, usa una proiezione esplicita dello stato.
+
+Gestisci le lunghezze reali, per esempio con packed sequences, in modo che lo stato finale dell’encoder non dipenda dal padding.
+
+Spiega come l’informazione sorgente raggiunge il decoder e il possibile limite di doverla conservare nello stato ricorrente.
+
+Usa:
+- Gli stessi dati e vocabolari.
+- Lo stesso teacher forcing.
+- La stessa funzione di loss.
+- Lo stesso protocollo di valutazione.
+- Lo stesso greedy decoding.
+
+Confronta i parametri addestrabili. Cerca una dimensione ragionevolmente comparabile senza presentare la parità esatta dei parametri come requisito obbligatorio.
+
+9. VERIFICHE PRIMA DEL TRAINING COMPLETO
+
+Inserisci verifiche brevi ma significative:
+- Dimensioni degli output.
+- Allineamento fra decoder_input e labels.
+- Assenza di NaN.
+- Esclusione del padding dalla loss.
+- Pesi trascurabili sulle posizioni mascherate.
+- Causalità: a dropout disattivato, cambiare token futuri non deve alterare i logits delle posizioni precedenti.
+- Un piccolo esperimento opzionale di overfitting su poche coppie.
+
+Per ogni verifica spiega quale errore può rivelare.
+
+Se esegui l’overfitting diagnostico, non riutilizzare i relativi pesi come punto di partenza dell’esperimento finale: reinizializza il modello.
+
+10. TRAINING E SELEZIONE DEI CHECKPOINT
+
+Implementa funzioni di training e validation riutilizzabili.
+
+Calcola la loss media pesata sul numero di token validi, evitando medie distorte fra batch di dimensioni differenti.
+
+Includi:
+- model.train() e model.eval().
+- Disattivazione dei gradienti in valutazione.
+- Gradient clipping.
+- Early stopping.
+- Salvataggio del miglior checkpoint.
+- Ripristino del miglior checkpoint prima della valutazione finale.
+- Cronologia delle metriche.
+
+Usa un criterio di selezione dichiarato e coerente, per esempio validation loss minima.
+
+Non usare il test set per tuning, early stopping o scelta dei checkpoint.
+
+Per entrambi i modelli registra:
+- Parametri addestrabili.
+- Epoche realmente eseguite.
+- Numero di aggiornamenti.
+- Tempo di training.
+- Dispositivo.
+- Migliore validation loss.
+
+Adotta un budget comparabile e spiega le eventuali differenze. Non assumere che “stesse epoche” significhi necessariamente stesso costo computazionale.
+
+Produci grafici delle curve di training e validation.
+
+11. GENERAZIONE AUTOREGRESSIVA
+
+Implementa una funzione di greedy decoding per ciascun modello.
+
+La generazione deve:
+1. Ricevere soltanto la sorgente italiana.
+2. Partire da <bos>.
+3. Predire il token successivo.
+4. Aggiungerlo al prefisso.
+5. Fermarsi a <eos> oppure alla lunghezza massima.
+
+Impedisci la generazione di <pad> e di un nuovo <bos> come normali token di output.
+
+Non fornire il riferimento inglese al decoder durante questa procedura.
+
+Per il Transformer, permetti di raccogliere la cross-attention a ogni passo.
+
+Allinea ogni token generato alla riga di attenzione dell’ultima posizione del decoder che ne ha prodotto la predizione. Spiega questo dettaglio per evitare errori di una posizione nelle heatmap.
+
+12. VALUTAZIONE DELLA TRADUZIONE
+
+Calcola su test, per entrambi i modelli:
+- Exact sentence match.
+- chrF con una libreria consolidata.
+
+Documenta:
+- Normalizzazione usata per l’exact match.
+- Scala della metrica chrF.
+- Configurazione della metrica.
+- Trattamento dei token speciali.
+- Limiti delle metriche.
+
+Se esistono più riferimenti per una sorgente, adotta una politica esplicita e identica per i due modelli.
+Preferisci, se gestibile correttamente, la valutazione per sorgente distinta con tutti i riferimenti disponibili:
+- Exact match positivo se la predizione coincide con almeno un riferimento.
+- chrF con gestione corretta dei riferimenti multipli.
+
+Se scegli un riferimento singolo, dichiarane il criterio deterministico e le limitazioni.
+
+Non valutare la traduzione usando gli argmax ottenuti con teacher forcing: le metriche devono riferirsi alle sequenze generate liberamente.
+
+Produci una tabella comparativa con parametri, budget di training, exact match e chrF.
+
+Mostra almeno otto esempi con:
+- Input italiano.
+- Riferimento o riferimenti inglesi.
+- Predizione Transformer.
+- Predizione GRU.
+- Breve annotazione descrittiva.
+
+Includi successi e fallimenti effettivamente osservati. Dichiara il criterio di selezione degli esempi e non usarli come sostituto delle metriche aggregate.
+
+13. ANALISI DI ALMENO DUE SOTTOINSIEMI
+
+Definisci prima della valutazione finale almeno due sottoinsiemi interessanti.
+
+Scelta consigliata:
+- Frasi più lunghe, con soglia stabilita sul training.
+- Frasi con negazione, identificate con una regola lessicale esplicita e verificata su alcuni esempi.
+
+Puoi aggiungere riordinamento aggettivo–nome o combinazioni nuove di parole note, ma non attribuire queste proprietà senza controlli adeguati.
+
+Per ogni sottoinsieme:
+- Spiega la selezione.
+- Riporta la numerosità.
+- Calcola exact match e chrF per entrambi i modelli.
+- Mostra esempi.
+- Evidenzia eventuali sovrapposizioni fra sottoinsiemi.
+- Segnala se il numero di casi è troppo piccolo per conclusioni solide.
+
+Non costruire i sottoinsiemi scegliendo a posteriori soltanto esempi favorevoli.
+
+14. CROSS-ATTENTION E PERTURBAZIONE DELLA SORGENTE
+
+Seleziona una frase tradotta correttamente dal Transformer.
+
+Visualizza almeno due teste distinte di cross-attention:
+- Token italiani sulle colonne.
+- Token inglesi generati sulle righe.
+- Titolo con layer e testa.
+- Scala dei colori confrontabile.
+- Padding escluso.
+- Token speciali gestiti e documentati.
+
+Usa pesi raccolti durante la generazione libera.
+
+Se non trovi una frase tradotta correttamente, segnala esplicitamente che questo requisito non è ancora soddisfatto. Non presentare una traduzione errata come corretta e non inventare figure.
+
+Aggiungi celle di spiegazione su come leggere le heatmap senza attribuire automaticamente un ruolo linguistico a ogni testa.
+
+Poi cambia una sola parola della sorgente, per esempio un colore, un sostantivo o un numero:
+- Scegli parole presenti nel vocabolario.
+- Mantieni, per quanto possibile, la frase grammaticale.
+- Mostra tokenizzazione e controllo degli <unk>.
+- Non riaddestrare il modello.
+- Rigenera la traduzione.
+- Visualizza gli stessi layer e le stesse teste.
+- Confronta output e attenzione.
+
+Se le lunghezze generate cambiano, mostra le figure separatamente senza effettuare sottrazioni fra matrici non allineate.
+
+Spiega chiaramente:
+- Un peso di attenzione elevato è un’osservazione sul calcolo.
+- Non dimostra da solo l’influenza causale di quella parola o di quella testa.
+- Modificare la sorgente studia la sensibilità del sistema all’input, ma non isola il ruolo causale di una specifica testa.
+
+15. TEACHER FORCING, GENERAZIONE LIBERA ED ERRORI
+
+Confronta:
+- Loss e, facoltativamente, accuratezza del prossimo token con teacher forcing.
+- Qualità delle traduzioni generate liberamente.
+
+Spiega perché queste misure non sono direttamente intercambiabili.
+
+Mostra esempi reali di propagazione degli errori:
+- Prefisso corretto.
+- Prefisso generato.
+- Primo punto di divergenza.
+- Predizioni successive.
+- Eventuali ripetizioni, omissioni o terminazione prematura.
+
+Considera la presenza di traduzioni alternative valide prima di chiamare “errore” ogni differenza dal riferimento.
+
+Identifica almeno un fallimento osservato che non sia spiegabile dalla sola heatmap, per esempio accordo grammaticale errato, scelta lessicale scorretta o fine frase prematura.
+
+Distingui ciò che il risultato dimostra da possibili spiegazioni ancora da verificare.
+
+16. CONCLUSIONI, ASSISTENZA AI E RIPRODUCIBILITÀ
+
+Inserisci una sezione finale che aiuti a discutere:
+- Che cosa aggiunge la separazione encoder–decoder.
+- Come la cross-attention costruisce relazioni sorgente–target durante la generazione.
+- Differenze osservate rispetto alla GRU.
+- Limiti del dataset ridotto e del vocabolario.
+- Effetti della lunghezza e degli <unk>.
+- Differenza fra predizione locale e traduzione completa.
+- Limiti dell’interpretazione dell’attenzione.
+- Limiti statistici di un esperimento con un solo seed, se applicabile.
+
+Le conclusioni devono usare soltanto risultati realmente ottenuti.
+
+Se non puoi eseguire il training completo, prepara domande guida e celle che producano i risultati quando eseguite, ma non scrivere conclusioni empiriche come se fossero già state verificate.
+
+Aggiungi:
+- Una tabella o lista di controllo dei requisiti dell’homework.
+- Una traccia per una relazione PDF di massimo quattro pagine.
+- Una breve dichiarazione dell’assistenza AI effettivamente fornita.
+- Un elenco di verifiche che lo studente dovrà svolgere autonomamente, senza dichiararle già effettuate.
+- Alcune domande utili per preparare la discussione orale.
+
+Salva, dove opportuno:
+- Configurazione.
+- Vocabolari.
+- Identificativi o manifest degli split.
+- Checkpoint migliori.
+- Cronologia del training.
+- Metriche.
+- Predizioni.
+- Figure.
+
+17. VERIFICA FINALE DEL FILE PRODOTTO
+
+Prima di consegnare:
+- Controlla che il notebook sia strutturalmente valido.
+- Verifica che le celle siano nell’ordine corretto.
+- Controlla che non dipendano da variabili definite fuori dal notebook.
+- Esegui almeno uno smoke test se l’ambiente lo permette.
+- Verifica la coerenza delle forme dei tensori e delle maschere.
+- Controlla che tutti i requisiti siano implementati.
+- Rimuovi eventuali output sperimentali fuorvianti.
+
+Distingui esplicitamente:
+- Codice scritto.
+- Controlli effettivamente eseguiti.
+- Training completo eventualmente eseguito.
+- Parti ancora da eseguire nell’ambiente dello studente.
+
+GESTIONE DEL LAVORO LUNGO E DELLE INTERRUZIONI
+
+Lavora direttamente nei file del progetto e salva progressivamente
+il notebook dopo ogni sezione significativa, mantenendolo un file
+.ipynb strutturalmente valido.
+
+Salva i requisiti in SPECIFICA_NOTEBOOK.md e mantieni aggiornato
+AVANZAMENTO.md con:
+- sezioni completate;
+- sezioni ancora da implementare;
+- decisioni tecniche;
+- verifiche realmente eseguite e relativi esiti;
+- problemi aperti;
+- prossimo passo concreto.
+
+Procedi autonomamente fra le fasi senza richiedere conferma
+a ogni passaggio.
+
+Se il contesto viene compattato o il lavoro viene interrotto,
+rileggi questi file e ispeziona il notebook prima di riprendere.
+Conserva il lavoro corretto già presente.
+
+Non ridurre commenti, spiegazioni o requisiti per concludere
+prima. Non dichiarare completo un notebook ancora parziale.
+
+Per il training, salva periodicamente checkpoint ripristinabili,
+comprendenti modello, ottimizzatore, epoca e configurazione.
+
+Non dichiarare il notebook interamente verificato se hai soltanto controllato la sintassi o completato uno smoke test.
+
+Consegna il notebook con una breve nota su come avviarlo e sullo stato reale delle verifiche.
